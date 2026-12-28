@@ -130,6 +130,7 @@ unsafe fn prompt(owner:HWND,v:&str)->u32 {
     }
     proc::set_dialog_layout(hwnd,layout);
     apply_title_theme(hwnd);
+    proc::position_dialog(hwnd,owner,w,h);
     run_modal(&dlg,focus,false);
     (*dlg.data).pattern.as_ref().and_then(|s|s.parse().ok()).unwrap_or(LATER)
 }

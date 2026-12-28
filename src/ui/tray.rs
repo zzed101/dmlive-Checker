@@ -36,15 +36,18 @@ impl Default for Tray {
     }
 }
 
-fn copy_into(dst: &mut [u16], s: &str) {
-    for x in dst.iter_mut() {
-        *x = 0;
+// NOTIFYICONDATAW is packed on x86. Build the arrays in aligned locals
+// and assign by value instead of borrowing the packed fields.
+fn tray_text<const N: usize>(s: &str) -> [u16; N] {
+    let mut dst = [0; N];
+    let mut offset = 0;
+    for ch in s.chars() {
+        let end = offset + ch.len_utf16();
+        if end >= N { break; }
+        ch.encode_utf16(&mut dst[offset..end]);
+        offset = end;
     }
-    if dst.is_empty() {
-        return;
-    }
-    let w: Vec<u16> = s.encode_utf16().take(dst.len() - 1).collect();
-    dst[..w.len()].copy_from_slice(&w);
+    dst
 }
 
 fn base_nid() -> NOTIFYICONDATAW {
@@ -77,7 +80,7 @@ pub fn init() {
         n.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         n.uCallbackMessage = WM_TRAY;
         n.hIcon = icon;
-        copy_into(&mut n.szTip, crate::state::PRODUCT_NAME);
+        n.szTip = tray_text(crate::state::PRODUCT_NAME);
         let ok = Shell_NotifyIconW(NIM_ADD, &n);
         a.tray.added = ok != 0;
         a.tray.tip.clear();
@@ -90,7 +93,7 @@ pub fn set_tip(tip: &str) {
     unsafe {
         let mut n = base_nid();
         n.uFlags = NIF_TIP;
-        copy_into(&mut n.szTip, tip);
+        n.szTip = tray_text(tip);
         if Shell_NotifyIconW(NIM_MODIFY, &n) != 0 { a.tray.tip = tip.into(); }
     }
 }
@@ -103,8 +106,8 @@ pub fn balloon(title: &str, text: &str, warning: bool, timeout_ms: u32) {
     unsafe {
         let mut n = base_nid();
         n.uFlags = NIF_INFO;
-        copy_into(&mut n.szInfoTitle, title);
-        copy_into(&mut n.szInfo, text);
+        n.szInfoTitle = tray_text(title);
+        n.szInfo = tray_text(text);
         n.dwInfoFlags = if warning { NIIF_WARNING } else { NIIF_INFO };
         n.Anonymous.uTimeout = timeout_ms;
         Shell_NotifyIconW(NIM_MODIFY, &n);
@@ -217,5 +220,14 @@ pub fn balloon_click() {
         }
         a.clear_search();
         a.fill();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tray_text_leaves_a_terminator_and_whole_characters() {
+        assert_eq!(super::tray_text::<3>("a🎵"), [97, 0, 0]);
+        assert_eq!(super::tray_text::<4>("abcde"), [97, 98, 99, 0]);
     }
 }

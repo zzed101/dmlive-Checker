@@ -294,6 +294,40 @@ fn routed_job_restarts_after_publication_before_extraction() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn verified_cleanup_survives_queue_restore_and_keeps_existing_files() {
+    use dmlive_checker::state::{from_xml, to_xml, State};
+    let root = temp_root("delete-zip");
+    let mut state = State::default();
+    state.settings.extract = true;
+    state.settings.delete_zip = true;
+    state.settings.auto_update = false;
+    state.settings.skipped_version = "2.12.0".into();
+    for file in ["new.zip", "conflict.zip"] {
+        let mut job = make_job(file, &root, true);
+        job.delete_zip = true;
+        state.jobs.push(job);
+    }
+    let restored = from_xml(&to_xml(&state)).unwrap();
+    assert!(restored.settings.delete_zip);
+    assert!(!restored.settings.auto_update);
+    assert_eq!(restored.settings.skipped_version, "2.12.0");
+    let zip = stored_zip("notes.txt", b"fixture");
+    let job = &restored.jobs[0];
+    stage_published(job, &zip);
+    Transfer::new(job, 1).run().unwrap();
+    assert!(!job.target().exists());
+    assert_eq!(fs::read(job.folder().join("notes.txt")).unwrap(), b"fixture");
+    let job = &restored.jobs[1];
+    fs::create_dir(job.folder()).unwrap();
+    fs::write(job.folder().join("notes.txt"), b"keep").unwrap();
+    stage_published(job, &zip);
+    assert!(Transfer::new(job, 1).run().is_err());
+    assert_eq!(fs::read(job.target()).unwrap(), zip);
+    assert_eq!(fs::read(job.folder().join("notes.txt")).unwrap(), b"keep");
+    fs::remove_dir_all(root).unwrap();
+}
+
 fn stage_published(job: &Job, zip: &[u8]) {
     fs::create_dir(job.work()).unwrap();
     fs::write(job.work().join("owner"),&job.id).unwrap();

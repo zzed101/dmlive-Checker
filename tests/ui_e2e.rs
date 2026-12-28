@@ -1530,8 +1530,16 @@ fn ui_status_and_tour_routing_are_scoped_to_settings() {
         send_cmd(editor, 871, 0);
         assert!(wait_until(2000, || unsafe { IsWindow(editor) == 0 }));
 
-        check_set(need_child(settings,ID_SET_EXTRACT),true);
+        let delete = need_child(settings, dmlive_checker::ui::ID_DELETE_ZIP);
+        assert!(!enabled(delete));
+        check_set(need_child(settings, ID_SET_EXTRACT), true);
+        send_cmd(settings, ID_SET_EXTRACT, 0);
+        assert!(wait_until(2000, || enabled(delete)));
+        check_set(delete, true);
         send_cmd(settings,if save {ID_SET_OK} else {ID_SET_CANCEL},0);
+        if save {
+            assert!(answer_message_box(pid, IDNO as u32), "offer to review existing recordings");
+        }
         assert!(wait_until(2000,||unsafe{IsWindow(settings)==0} && enabled(hwnd)));
         assert!(wait_until(3000,||h.state().settings.auto_tour==save));
         assert_eq!(h.state().settings.tour_folders.len(),usize::from(save));
@@ -1549,6 +1557,8 @@ fn ui_status_and_tour_routing_are_scoped_to_settings() {
     assert!(state.jobs[1].concert);
     assert!(!state.jobs[0].concert);
     assert!(state.jobs[1].extract);
+    assert!(state.jobs[1].delete_zip);
+    assert!(!state.jobs[0].delete_zip);
     assert_eq!(state.jobs[1].name,name);
     assert!(h.coll.join("rec-a.zip").is_file());
 }

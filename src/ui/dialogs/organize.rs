@@ -139,7 +139,8 @@ pub unsafe fn tick(hwnd:HWND) {
         Err(_)=>Plan{items:vec![],notes:vec!["The worker stopped unexpectedly. Rescan the collection.".into()]},
     };
     KillTimer(hwnd,TIMER);
-    let mut body=String::new();
+    let relative = |p:&Path| p.strip_prefix(&r.root).unwrap_or(p).display().to_string();
+    let mut body=format!("Recording folder   {}\r\n\r\n",r.root);
     let count=plan.items.len();
     let heading=if r.moving {
         r.moving=false;
@@ -151,14 +152,14 @@ pub unsafe fn tick(hwnd:HWND) {
                     j.concert=i.concert;
                 }
             }
-            body.push_str(&format!("Moved   {}\r\n",i.target.display()));
+            body.push_str(&format!("Moved   {}\r\n",relative(&i.target)));
         }
         app().save();
         app().scan(false);
         format!("Moved {count} items   ·   {} issues",plan.notes.len())
     } else {
         for i in &plan.items {
-            body.push_str(&format!("{}\r\n   →   {}\r\n\r\n",i.source.display(),i.target.display()));
+            body.push_str(&format!("{}\r\n   →   {}\r\n\r\n",relative(&i.source),relative(&i.target)));
         }
         r.items=plan.items;
         if count==0 {body.push_str("No matching recordings need to move.\r\n");}

@@ -397,9 +397,18 @@ mod tests {
     fn ticks_convert_to_local_time() {
         // 2026-12-27 13:15:00 UTC
         let ticks = 639_339_741_000_000_000i64;
-        let s = format_local_short(ticks);
-        assert!(s.contains("2026"), "{s}");
-        assert!(s.contains("13:15") || s.contains("14:15") || s.contains("12:15"), "{s}");
+        // Compare numeric fields with the host's conversion. Local date
+        // patterns, time zones, separators and 12/24 hour clocks all vary.
+        let utc = SYSTEMTIME { wYear: 2026, wMonth: 12, wDay: 27, wHour: 13, wMinute: 15,
+            ..Default::default() };
+        let mut expected = SYSTEMTIME::default();
+        assert_ne!(unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut expected) }, 0);
+        let local = ticks_to_local_systemtime(ticks);
+        let fields = |s: SYSTEMTIME| (s.wYear, s.wMonth, s.wDay, s.wHour, s.wMinute, s.wSecond);
+        assert_eq!(fields(local), fields(expected));
+        let short = format_local_short(ticks);
+        assert!(!short.trim().is_empty());
+        assert_ne!(short, format_local_short(ticks + 60 * 10_000_000));
     }
 
     #[test]

@@ -40,7 +40,7 @@ On Linux or macOS with Python 3.11+ and Tk, run `python3 desktop/checker.py`. Us
 
 ## Publishing installers
 
-Update the version in the Windows files above, `release/NOTES.md` and `release/VERSION` together. A push changing the latter on main builds all five packages. To test packaging without publishing, run **Build installers** from Actions and leave **Publish** off. The release job checks the filenames and version, generates SHA-256 checksums, uploads the files as a draft and publishes only after all jobs succeed. Use a new version for each release. Installers are unsigned.
+Update the version in the Windows files above, `release/NOTES.md` and `release/VERSION` together. Changing the release version or notes on main builds all five packages. To test packaging without publishing, run **Build installers** from Actions and leave **Publish** off. The release job checks the filenames and version, generates SHA-256 checksums, uploads the files as a draft and publishes only after all jobs succeed. Use a new version for each release. Installers are unsigned.
 
 ## Code map
 

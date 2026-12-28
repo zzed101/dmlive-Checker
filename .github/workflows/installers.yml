@@ -8,10 +8,12 @@ on:
         description: Publish a new stable release after all builds pass
   push:
     branches: [main]
-    paths: [release/VERSION]
+    paths: [release/VERSION, release/NOTES.md]
 permissions:
   contents: read
-concurrency: installers-${{ github.ref }}
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   windows:
     runs-on: windows-2022
