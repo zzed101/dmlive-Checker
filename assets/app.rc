@@ -1,0 +1,34 @@
+#include <winver.h>
+
+1 ICON "assets/app.ico"
+1 24 "assets/app.manifest"
+MARK RCDATA "assets/mark.png"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 2,11,0,0
+ PRODUCTVERSION 2,11,0,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "dmlive Checker"
+            VALUE "FileDescription", "DM Live recording library and download manager"
+            VALUE "FileVersion", "2.11.0.0"
+            VALUE "InternalName", "dmliveChecker"
+            VALUE "LegalCopyright", ""
+            VALUE "OriginalFilename", "dmliveChecker.exe"
+            VALUE "ProductName", "dmlive Checker"
+            VALUE "ProductVersion", "2.11.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

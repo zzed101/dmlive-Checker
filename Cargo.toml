@@ -1,0 +1,65 @@
+[package]
+name = "dmlive-checker"
+version = "2.11.0"
+edition = "2021"
+description = "Manage, download and organize recordings from the DM Live wiki"
+build = "build.rs"
+publish = false
+
+[lib]
+name = "dmlive_checker"
+path = "src/lib.rs"
+
+[[bin]]
+name = "dmliveChecker"
+path = "src/main.rs"
+
+[features]
+ui-tests = []
+
+[dependencies]
+ring = "0.17"
+reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls-webpki-roots", "gzip", "deflate", "system-proxy"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+crc32fast = "1"
+unicode-normalization = "0.1"
+url = "2"
+percent-encoding = "2"
+png = "0.18"
+windows-sys = { version = "0.101", features = [
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_Graphics_GdiPlus",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_DataExchange",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_System_Time",
+  "Win32_UI_Controls",
+  "Win32_UI_Controls_Dialogs",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+embed-resource = "3"
+
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
