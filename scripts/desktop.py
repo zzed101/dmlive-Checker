@@ -16,13 +16,15 @@ FILES = ["release/VERSION", "src/ui/tours.tsv", "assets/mark.png"]
 
 def macos(stage):
     app = stage / "dist" / (NAME + ".app")
-    pkg = OUT / f"dmlive-Checker-{VERSION}-macOS-arm64.pkg"
+    pkg = OUT / f"dmlive-Checker-{VERSION}-macOS-universal.pkg"
     command = [sys.executable, "-m", "PyInstaller", "--windowed", "--name", NAME,
-               "--osx-bundle-identifier", IDENTIFIER, "--target-arch", "arm64", "--collect-data", "certifi"]
+               "--osx-bundle-identifier", IDENTIFIER, "--target-arch", "universal2", "--collect-data", "certifi"]
     for filename in FILES:
         command.extend(["--add-data", f"{ROOT / filename}:."])
     subprocess.run(command + [str(ROOT / "desktop/checker.py")], check=True, cwd=stage)
-    subprocess.run([app / "Contents/MacOS" / NAME, "--smoke"], check=True, timeout=40)
+    executable = app / "Contents/MacOS" / NAME
+    subprocess.run(["lipo", executable, "-verify_arch", "arm64", "x86_64"], check=True)
+    subprocess.run([executable, "--smoke"], check=True, timeout=40)
     subprocess.run(["pkgbuild", "--component", app, "--install-location", "/Applications",
                     "--identifier", IDENTIFIER, "--version", VERSION, pkg], check=True)
     subprocess.run(["pkgutil", "--payload-files", pkg], check=True, stdout=subprocess.DEVNULL)

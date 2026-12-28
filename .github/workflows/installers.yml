@@ -66,7 +66,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, ubuntu-24.04]
+        os: [macos-26-intel, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -77,8 +77,17 @@ jobs:
           python-version: '3.12'
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y python3-tk xvfb
-      - if: runner.os == 'macOS'
-        run: python -m pip install pyinstaller==6.16.0 certifi
+      - name: Set up universal Python and Tk for both Mac architectures
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/python.pkg" https://www.python.org/ftp/python/3.13.16/python-3.13.16-macos11.pkg
+          echo "30666509020b4da0dd8bc2e773255f34d76b7bb80b66960a928d5f6daa0192d7  $RUNNER_TEMP/python.pkg" | shasum -a 256 -c -
+          pkgutil --check-signature "$RUNNER_TEMP/python.pkg"
+          sudo installer -pkg "$RUNNER_TEMP/python.pkg" -target /
+          /Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13 -m venv "$RUNNER_TEMP/universal"
+          "$RUNNER_TEMP/universal/bin/python" -m pip install pyinstaller==6.16.0 certifi
+          echo "$RUNNER_TEMP/universal/bin" >> "$GITHUB_PATH"
       - run: python -m unittest discover -s desktop
       - if: runner.os == 'Linux'
         run: xvfb-run -a /usr/bin/python3 desktop/checker.py --smoke
@@ -113,7 +122,7 @@ jobs:
           [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$v" = "$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
           for arch in x64 x86 arm64; do test -s "installers/dmlive-Checker-$v-Windows-$arch.msi"; done
-          test -s "installers/dmlive-Checker-$v-macOS-arm64.pkg"
+          test -s "installers/dmlive-Checker-$v-macOS-universal.pkg"
           test -s "installers/dmlive-checker_${v}_all.deb"
           (cd installers && sha256sum *.msi *.deb *.pkg > SHA256SUMS.txt)
           gh release create "v$v" installers/* --target "$GITHUB_SHA" --title "dmlive Checker $v" --notes-file release/NOTES.md --draft

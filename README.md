@@ -13,7 +13,7 @@ Open **Assets** on the release page and choose one installer. The source archive
 | Windows 10 or 11, most Intel and AMD PCs | `Windows-x64.msi` | Run the installer and open dmlive Checker from Start. |
 | Windows on ARM | `Windows-arm64.msi` | Use the native ARM64 installer. |
 | 32-bit Windows 10 | `Windows-x86.msi` | Choose this for a 32-bit operating system. |
-| macOS on Apple silicon | `macOS-arm64.pkg` | Run the package, then open the app in Applications. |
+| macOS on Apple silicon or Intel | `macOS-universal.pkg` | Run the package, then open the app in Applications. |
 | Debian or Ubuntu with Python 3.10+ | `_all.deb` | From the download directory, run `sudo apt install ./dmlive-checker_*_all.deb`. |
 
 These installers are unsigned. Windows or macOS may display a publisher warning or block installation. The release includes `SHA256SUMS.txt` for checking file integrity. To upgrade from a portable Windows copy, **Exit** from the tray first. After installation, save Settings once to refresh the sign-in path.

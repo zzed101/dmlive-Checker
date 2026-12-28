@@ -1,4 +1,4 @@
-Choose an installer from **Assets**. Most Windows PCs use **Windows-x64.msi**. Windows x86 and ARM64, Apple silicon macOS (.pkg) and Debian/Ubuntu (.deb) packages are also included. The installers are unsigned. Use SHA256SUMS.txt to check your download.
+Choose an installer from **Assets**. Most Windows PCs use **Windows-x64.msi**. Windows x86 and ARM64, macOS for Apple silicon and Intel (.pkg) and Debian/Ubuntu (.deb) packages are also included. The installers are unsigned. Use SHA256SUMS.txt to check your download.
 
 - Compare a local collection with DM Live and download selected sources.
 - Use **Review moves…** to organize existing ZIPs and extracted folders by tour and concert.
