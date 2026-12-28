@@ -8,8 +8,10 @@ use std::ptr::{null, null_mut};
 type Handle = *mut c_void;
 pub type Result<T> = std::result::Result<T,String>;
 
+// The Windows SDK declares these non-variadic functions SQLITE_APICALL
+// (__stdcall on i686). Use the system ABI on every Windows architecture.
 #[link(name="winsqlite3")]
-extern "C" {
+extern "system" {
     fn sqlite3_open_v2(name:*const c_char,db:*mut Handle,flags:c_int,vfs:*const c_char)->c_int;
     fn sqlite3_close(db:Handle)->c_int;
     fn sqlite3_busy_timeout(db:Handle,ms:c_int)->c_int;

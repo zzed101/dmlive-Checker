@@ -36,6 +36,27 @@ jobs:
         run: cargo test --locked --lib --test transfer_http -- --test-threads=1
       - run: cargo build --locked --release --target ${{ matrix.target }}
       - run: python scripts/msi.py target/${{ matrix.target }}/release/dmliveChecker.exe ${{ matrix.arch }} dist
+      - name: Verify install, shortcut and uninstall on the hosted runner
+        if: matrix.arch != 'arm64'
+        shell: pwsh
+        run: |
+          $package = (Get-ChildItem dist/*.msi).FullName
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\dmlive Checker\dmliveChecker.exe'
+          $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'dmlive Checker.lnk'
+          foreach ($action in @('/i','/x')) {
+            $process = Start-Process msiexec.exe -ArgumentList "$action `"$package`" /qn /norestart /l*v setup.log" -Wait -WindowStyle Hidden -PassThru
+            if ($process.ExitCode -ne 0) {
+              Select-String -Path setup.log -Pattern 'Return value 3|Error [0-9]+' -Context 6,1
+              throw "MSI $action failed with code $($process.ExitCode)"
+            }
+            if ($action -eq '/i') {
+              if (!(Test-Path -LiteralPath $link)) { throw 'Start menu shortcut missing' }
+              $built = 'target/${{ matrix.target }}/release/dmliveChecker.exe'
+              if ((Get-FileHash $exe).Hash -ne (Get-FileHash $built).Hash) { throw 'Installed file mismatch' }
+            } elseif ((Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $link)) {
+              throw 'Program or shortcut left after uninstall'
+            }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-${{ matrix.arch }}
@@ -45,7 +66,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04]
+        os: [macos-26, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
