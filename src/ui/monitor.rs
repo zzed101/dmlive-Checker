@@ -22,6 +22,7 @@ impl App {
         if self.quitting || !self.state.configured {
             return;
         }
+        self.sync_extraction();
         let running = self.state.jobs.iter().filter(|j| j.running()).count() as i32;
         let allow = (self.state.settings.simultaneous - running).max(0) as usize;
         let waiting: Vec<usize> = self
@@ -202,17 +203,36 @@ impl App {
         self.resume_where(sel);
     }
 
-    pub fn set_extract(&mut self, value: bool) {
+    pub fn sync_extraction(&mut self) {
+        let options = &self.state.settings;
+        for job in &mut self.state.jobs {
+            job.sync_extraction(options.extract, options.delete_zip);
+        }
+    }
+
+    pub fn set_extract(&mut self, value: Option<bool>) {
         for i in self.selected_job_indices() {
             if let Some(j) = self.state.jobs.get_mut(i) {
-                if !j.running() && !j.finished() {
-                    j.extract = value;
-                    if !value { j.delete_zip = false; }
+                if !j.running() && !j.finished() && !j.local_only {
+                    j.extract_override = value.is_some();
+                    j.extract = value.unwrap_or(self.state.settings.extract);
+                    if !j.extract { j.delete_zip = false; }
                 }
             }
         }
         self.save();
         self.update_jobs();
+    }
+
+    pub fn extract_saved(&mut self) {
+        for i in self.selected_job_indices() {
+            if let Some(job) = self.state.jobs.get_mut(i) {
+                if job.can_extract_saved() { job.queue_saved(); }
+            }
+        }
+        self.save();
+        self.pump();
+        self.fill();
     }
 
     pub fn remove_jobs(&mut self) {
@@ -274,7 +294,7 @@ impl App {
     }
 
     pub fn description(j: &crate::state::Job) -> String {
-        let mode = if j.extract && j.delete_zip { "Extract and delete ZIP after verification" } else if j.extract { "Auto-extract" } else { "ZIP only" };
+        let mode = if j.local_only { "Extract saved ZIP and keep original" } else if j.extract && j.delete_zip { "Extract and delete ZIP after verification" } else if j.extract { "Auto-extract" } else { "ZIP only" };
         let detail = match &j.active {
             Some(active) => active.note(),
             None => j.message.clone().unwrap_or_default(),
@@ -551,15 +571,21 @@ impl App {
             return;
         }
         let editable = sel.iter().any(|&i| {
-            self.state.jobs.get(i).map(|j| !j.finished() && !j.running()).unwrap_or(false)
+            self.state.jobs.get(i).map(|j| !j.finished() && !j.running() && !j.local_only).unwrap_or(false)
         });
-        let entries = vec![
+        let saved = sel.iter().any(|&i| self.state.jobs.get(i).is_some_and(|j| j.can_extract_saved()));
+        let mut entries = vec![
             menu::item(M_JOB_DETAILS, "Download details", true),
             menu::item(M_JOB_COPYURL, "Copy ZIP links", true),
             menu::sep(),
             menu::item(M_JOB_EXTRACT, "Extract after download", editable),
             menu::item(M_JOB_KEEPZIP, "Keep ZIP only", editable),
+            menu::item(M_JOB_DEFAULT, "Use auto-extract setting", editable),
         ];
+        if saved {
+            entries.push(menu::sep());
+            entries.push(menu::item(M_JOB_SAVED, "Extract saved ZIPs and keep originals", true));
+        }
         if let Some(cmd) = menu::show(self.hwnd, x, y, &entries) {
             self.on_menu(cmd);
         }

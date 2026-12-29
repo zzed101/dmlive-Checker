@@ -291,7 +291,7 @@ def extract(path, delete):
         path.unlink()
 
 
-def download(root, name, row, opts, progress=None):
+def download(root, name, row, opts, progress=None, policy=None):
     title, url, _ = row
     if filename(url) != name:
         raise ValueError("Archive name changed")
@@ -304,8 +304,9 @@ def download(root, name, row, opts, progress=None):
             if not z.infolist():
                 raise ValueError("Empty archive")
         move(path, target / name)
-    if opts.get("extract"):
-        extract(target / name, opts.get("delete"))
+    enabled, delete = policy() if policy else (opts.get("extract"), opts.get("delete"))
+    if enabled:
+        extract(target / name, delete)
 
 
 def transfer(url, path, connections, progress):

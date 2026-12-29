@@ -15,6 +15,7 @@ class Transfer:
         self.start = time.monotonic()
         self.stats = (0, 0)
         self.future = None
+        self.policy = (False, False)
 
     def progress(self, n, total):
         self.stats = (n, total)
@@ -24,8 +25,15 @@ class Transfer:
             raise InterruptedError("Stopped")
 
     def work(self, root, name, row, opts):
-        if not core.scan(root, {name:row}):
-            core.download(root, name, row, opts, self.progress)
+        if opts.get("saved_zip"):
+            from pathlib import Path
+            path = Path(opts["saved_zip"])
+            if (not path.is_relative_to(root) or path.resolve() != path or path.name != name
+                    or not path.is_file() or path.stat().st_size != opts["saved_size"]):
+                raise ValueError("The saved ZIP is missing or has changed.")
+            core.extract(path, False)
+        elif not core.scan(root, {name:row}):
+            core.download(root, name, row, opts, self.progress, lambda: self.policy)
         return core.scan(root, {name:row}).get(name, [])
 
 
@@ -70,8 +78,19 @@ class Queue:
             return
         if not self.auto.get():
             self.app.opts["delete"] = False
+        self.sync_extraction()
         self.app.save()
         self.pump()
+
+    def sync_extraction(self):
+        for name in self.names:
+            opts = self.app.opts["job_options"].setdefault(name, self.options())
+            if opts.get("override") or opts.get("saved_zip"):
+                continue
+            opts["extract"] = self.auto.get()
+            opts["delete"] = bool(opts["extract"] and opts.get("delete") and self.app.opts.get("delete"))
+            if name in self.running:
+                self.running[name].policy = (opts["extract"], opts["delete"])
 
     def options(self):
         return {k:self.app.opts.get(k) for k in ("tour","routes","concert","pattern","extract","delete")}
@@ -91,6 +110,7 @@ class Queue:
     def pump(self):
         if self.exiting:
             return
+        self.sync_extraction()
         for name in self.names:
             if len(self.running) >= self.app.opts.get("parallel", 1):
                 break
@@ -100,6 +120,7 @@ class Queue:
             self.running[name] = t
             opts = dict(self.app.opts["job_options"].get(name, self.app.opts),
                         connections=self.app.opts.get("connections", 2))
+            t.policy = (opts.get("extract"), opts.get("delete"))
             t.future = self.pool.submit(t.work, self.app.root, name, self.app.records[name], opts)
         self.render()
         if self.running and self.timer is None:
@@ -150,8 +171,9 @@ class Queue:
         rows = {}
         for n in self.names:
             task = self.running.get(n)
+            local = self.app.opts["job_options"].get(n, {}).get("saved_zip")
             state = "Failed" if n in self.errors else "Paused" if n in self.paused else "Downloading" if task else "Queued"
-            rows[n] = self.row(n, state, task)
+            rows[n] = self.row(n, "Extracting" if local and state == "Downloading" else state, task)
         rows.update(self.finished)
         self.app.tabs[1].change(caption=f"Downloads  {len(self.names)}")
         self.table.set_rows(rows, "Select a recording and choose Download, or use Add link.")
@@ -214,14 +236,43 @@ class Queue:
 
     def menu(self, e):
         entries = [(b.caption, b.invoke if b.enabled else None) for b in self.actions]
-        name = self.table.selection()[0]
-        if name in self.names and name not in self.running:
-            opts = self.app.opts["job_options"].setdefault(name, self.options())
-            def toggle():
-                opts["extract"] = not opts["extract"]
-                self.app.save()
-            entries.append((("✓  " if opts["extract"] else "")+"Auto-extract ZIP", toggle))
+        names = self.table.selection()
+        editable = [n for n in names if n in self.names and n not in self.running
+                    and not self.app.opts["job_options"].get(n, {}).get("saved_zip")]
+        def mode(value):
+            for name in editable:
+                if name in self.names and name not in self.running:
+                    opts = self.app.opts["job_options"].setdefault(name, self.options())
+                    opts["override"] = value is not None
+                    opts["extract"] = value
+                    if value is False:
+                        opts["delete"] = False
+            self.sync_extraction()
+            self.app.save()
+        if editable:
+            entries.extend([("", None), ("Extract after download", lambda: mode(True)),
+                            ("Keep ZIP only", lambda: mode(False)), ("Use auto-extract setting", lambda: mode(None))])
+        saved = [n for n in names if n in self.finished and n in self.app.records
+                 and any(p.name == n for p in self.app.found.get(n, []))]
+        if saved:
+            entries.extend([("",None), ("Extract saved ZIPs and keep originals", lambda: self.extract_saved(saved))])
         popup(self.page, entries, e.x_root, e.y_root)
+
+    def extract_saved(self, names):
+        for name in names:
+            paths = [p for p in self.app.found.get(name, []) if p.name == name and not p.with_suffix("").exists()]
+            if len(paths) != 1 or name in self.names:
+                continue
+            try:
+                size = paths[0].stat().st_size
+            except OSError as exc:
+                self.app.info(str(exc))
+                continue
+            self.app.opts["job_options"][name] = dict(saved_zip=str(paths[0]), saved_size=size)
+            self.finished.pop(name, None)
+            self.names.append(name)
+        self.app.save()
+        self.pump()
 
     def clear_finished(self):
         self.finished.clear()

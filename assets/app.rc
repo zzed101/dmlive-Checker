@@ -5,8 +5,8 @@
 MARK RCDATA "assets/mark.png"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 2,13,0,0
- PRODUCTVERSION 2,13,0,0
+ FILEVERSION 2,13,1,0
+ PRODUCTVERSION 2,13,1,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -19,12 +19,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "dmlive Checker"
             VALUE "FileDescription", "DM Live recording library and download manager"
-            VALUE "FileVersion", "2.13.0.0"
+            VALUE "FileVersion", "2.13.1.0"
             VALUE "InternalName", "dmliveChecker"
             VALUE "LegalCopyright", ""
             VALUE "OriginalFilename", "dmliveChecker.exe"
             VALUE "ProductName", "dmlive Checker"
-            VALUE "ProductVersion", "2.13.0.0"
+            VALUE "ProductVersion", "2.13.1.0"
         END
     END
     BLOCK "VarFileInfo"

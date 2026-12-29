@@ -52,17 +52,19 @@ struct Failure {
     message: String,
     chain: Vec<String>,
     tls: bool,
+    timeout: bool,
 }
 
 impl Failure {
     fn local(message: impl Into<String>) -> Failure {
-        Failure { message: message.into(), chain: Vec::new(), tls: false }
+        Failure { message: message.into(), chain: Vec::new(), tls: false, timeout: false }
     }
 }
 
 /// Live transfer state shared with the user interface.
 pub struct TransferShared {
     job_id: String,
+    extraction: Mutex<Option<(bool, bool)>>,
     stage: Mutex<String>,
     note: Mutex<String>,
     done: AtomicI64,
@@ -72,9 +74,10 @@ pub struct TransferShared {
 }
 
 impl TransferShared {
-    fn new(job_id: String) -> TransferShared {
+    fn new(job_id: String, extract: bool, delete: bool) -> TransferShared {
         TransferShared {
             job_id,
+            extraction: Mutex::new(Some((extract, delete))),
             stage: Mutex::new("Connecting".into()),
             note: Mutex::new(String::new()),
             done: AtomicI64::new(0),
@@ -86,6 +89,14 @@ impl TransferShared {
 
     pub fn id(&self) -> String {
         self.job_id.clone()
+    }
+
+    /// Once the worker takes the options it owns the extraction through verification.
+    pub fn set_extraction(&self, enabled: bool, delete: bool) -> bool {
+        let Ok(mut options) = self.extraction.lock() else { return false };
+        let Some(current) = options.as_mut() else { return false };
+        *current = (enabled, enabled && delete && current.1);
+        true
     }
 
     pub fn stage(&self) -> String {
@@ -335,13 +346,13 @@ impl Transfer {
         let mut snapshot = job.clone();
         snapshot.active = None;
         snapshot.message = None;
-        snapshot.size = 0;
+        if !job.local_only { snapshot.size = 0; }
         snapshot.partial = 0;
         snapshot.speed = 0.0;
         snapshot.last_bytes = 0;
         snapshot.last_time = 0;
         snapshot.diag = None;
-        let shared = Arc::new(TransferShared::new(snapshot.id.clone()));
+        let shared = Arc::new(TransferShared::new(snapshot.id.clone(), snapshot.extract, snapshot.delete_zip));
         let work = snapshot.work();
         let count = connections.clamp(1, 4) as usize;
         Arc::new(Transfer {
@@ -396,9 +407,9 @@ impl Transfer {
         TransferError::Failed(msg.into())
     }
 
-    fn net_fail(&self, short: String, chain: Vec<String>, tls: bool) -> TransferError {
+    fn net_fail(&self, short: String, chain: Vec<String>, tls: bool, timeout: bool) -> TransferError {
         self.diag_line(format!("  error: {short}"));
-        self.record_failure(Failure { message: short.clone(), chain, tls });
+        self.record_failure(Failure { message: short.clone(), chain, tls, timeout });
         TransferError::Failed(short)
     }
 
@@ -452,8 +463,24 @@ impl Transfer {
     }
 
     fn run_inner(self: &Arc<Self>) -> Result<(), TransferError> {
-        self.prepare().map_err(|m| self.fail(m))?;
         let target = self.job.target();
+        if self.job.local_only {
+            self.shared.total.store(self.job.size, Ordering::SeqCst);
+            self.shared.done.store(self.job.size, Ordering::SeqCst);
+            self.job.validate().map_err(|m| self.fail(m))?;
+            self.job.check_destination().map_err(|m| self.fail(m))?;
+            check_directory(&target).map_err(|m| self.fail(m))?;
+            let meta = fs::metadata(&target).map_err(|e| self.fail(e.to_string()))?;
+            if !meta.is_file() || meta.len() as i64 != self.job.size {
+                return Err(self.fail("The saved ZIP has changed. Check the file on disk."));
+            }
+            self.set_stage("Extracting");
+            archive::extract(&target, &self.job.folder(), Path::new(&self.job.root),
+                &self.shared.stop, &mut |s| self.set_note(s))?;
+            self.set_note("Extracted · original ZIP retained");
+            return Ok(());
+        }
+        self.prepare().map_err(|m| self.fail(m))?;
         if target.exists() {
             check_directory(&target).map_err(|m| self.fail(m))?;
             let tlen = fs::metadata(&target).map_err(|e| self.fail(e.to_string()))?.len();
@@ -466,10 +493,12 @@ impl Transfer {
             self.shared.total.store(tlen as i64, Ordering::SeqCst);
             self.shared.done.store(tlen as i64, Ordering::SeqCst);
         } else {
-            net::block_on(self.download())?;
+            net::block_on(self.download_with_retry())?;
         }
         self.set_note("ZIP saved");
-        if self.job.extract {
+        let (extract, delete_zip) = self.shared.extraction.lock().ok()
+            .and_then(|mut slot| slot.take()).unwrap_or((self.job.extract, false));
+        if extract {
             if self.shared.stop.is_cancelled() {
                 return Err(TransferError::Stopped);
             }
@@ -482,8 +511,8 @@ impl Transfer {
                 }
             };
             let work = self.job.work();
-            match archive::extract_download(&target, &self.job.folder(), &work, &self.shared.stop, &mut progress, self.job.delete_zip) {
-                Ok(()) if self.job.delete_zip => self.set_note("Files verified · ZIP deleted"),
+            match archive::extract_download(&target, &self.job.folder(), &work, &self.shared.stop, &mut progress, delete_zip) {
+                Ok(()) if delete_zip => self.set_note("Files verified · ZIP deleted"),
                 Ok(()) => self.set_note("Extracted · original ZIP retained"),
                 Err(e) => return Err(e),
             }
@@ -524,7 +553,32 @@ impl Transfer {
         Ok(())
     }
 
-    async fn download(self: &Arc<Self>) -> Result<(), TransferError> {
+    async fn download_with_retry(self: &Arc<Self>) -> Result<(), TransferError> {
+        let mut lanes = self.count;
+        for attempt in 0..=2 {
+            let result = self.download(lanes).await;
+            if attempt == 2 || !matches!(&result, Err(TransferError::Failed(_))) {
+                return result;
+            }
+            // All range workers have joined and checkpointed. Re-probe the
+            // validator before reusing bytes and lower pressure on a slow server.
+            let timed_out = self.pending_failure.lock().ok().is_some_and(|mut slot| {
+                slot.take_if(|f| f.timeout).is_some()
+            });
+            if !timed_out { return result; }
+            lanes = (lanes / 2).max(1);
+            self.set_stage("Retrying");
+            self.set_note(&format!("Connection timed out. Retry {} of 2.", attempt + 1));
+            self.diag_line(format!("Timeout, retry {} with {lanes} connection(s)", attempt + 1));
+            tokio::select! {
+                _ = self.shared.stop.cancelled() => return Err(TransferError::Stopped),
+                _ = tokio::time::sleep(Duration::from_secs(2 << attempt)) => {}
+            }
+        }
+        unreachable!()
+    }
+
+    async fn download(self: &Arc<Self>, lanes: usize) -> Result<(), TransferError> {
         let mut full = false;
         let mut tag: Option<String> = None;
         let reply = self.request(0, 0, None, None).await?;
@@ -551,8 +605,9 @@ impl Transfer {
                         if self.shared.stop.is_cancelled() {
                             return Err(TransferError::Stopped);
                         }
+                        let timeout = e.is_timeout();
                         let (short, chain, tls) = net::classify_error(e);
-                        return Err(self.net_fail(short, chain, tls));
+                        return Err(self.net_fail(short, chain, tls, timeout));
                     }
                 }
             }
@@ -566,7 +621,7 @@ impl Transfer {
                 }
                 self.single(reply).await?;
             } else {
-                self.ranges(tag.as_deref().unwrap()).await?;
+                self.ranges(tag.as_deref().unwrap(), lanes).await?;
             }
         }
         if self.shared.stop.is_cancelled() {
@@ -677,15 +732,16 @@ impl Transfer {
                 SendResult::Aborted => return Err(TransferError::Aborted),
                 SendResult::TimedOut => {
                     let chain = vec![format!("header timeout after {} s", net::HEADER_TIMEOUT.as_secs())];
-                    return Err(self.net_fail("Request timed out after 25 s.".into(), chain, false));
+                    return Err(self.net_fail("Request timed out after 25 s.".into(), chain, false, true));
                 }
                 SendResult::Done(Ok(r)) => r,
                 SendResult::Done(Err(e)) => {
                     if self.shared.stop.is_cancelled() {
                         return Err(TransferError::Stopped);
                     }
+                    let timeout = e.is_timeout();
                     let (short, chain, tls) = net::classify_error(e);
-                    return Err(self.net_fail(short, chain, tls));
+                    return Err(self.net_fail(short, chain, tls, timeout));
                 }
             };
             let elapsed = started.elapsed().as_millis();
@@ -753,6 +809,7 @@ impl Transfer {
         let _ = fs::remove_file(&self.map);
         let _ = fs::remove_file(&self.partial);
         self.set_stage("Downloading");
+        self.shared.done.store(0, Ordering::SeqCst);
         self.set_note("Single stream. This server requires a restart after pause.");
         let cl = reply.content_length();
         self.shared.total.store(cl, Ordering::SeqCst);
@@ -791,7 +848,7 @@ impl Transfer {
             if abort.map_or(false, |a| a.is_cancelled()) {
                 return Err(TransferError::Aborted);
             }
-            let remaining = if gap.end == i64::MAX { usize::MAX } else { (gap.end - pos) as usize };
+            let remaining = if gap.end == i64::MAX { usize::MAX } else { usize::try_from(gap.end - pos).unwrap_or(usize::MAX) };
             let chunk = tokio::select! {
                 _ = self.shared.stop.cancelled() => return Err(TransferError::Stopped),
                 _ = wait_abort(abort) => return Err(TransferError::Aborted),
@@ -824,8 +881,9 @@ impl Transfer {
                     if abort.map_or(false, |a| a.is_cancelled()) {
                         return Err(TransferError::Aborted);
                     }
+                    let timeout = e.is_timeout();
                     let (short, chain, tls) = net::classify_error(e);
-                    return Err(self.net_fail(short, chain, tls));
+                    return Err(self.net_fail(short, chain, tls, timeout));
                 }
             }
         }
@@ -903,14 +961,14 @@ impl Transfer {
         self.receive(reply.response, gap, true, Some(abort)).await
     }
 
-    async fn ranges(self: &Arc<Self>, tag: &str) -> Result<(), TransferError> {
+    async fn ranges(self: &Arc<Self>, tag: &str, limit: usize) -> Result<(), TransferError> {
         let mut gaps = self.load(tag).map_err(|m| self.fail(m))?;
         let total = self.shared.total.load(Ordering::SeqCst);
         let received: i64 = gaps.iter().map(|g| g.end - g.at()).sum();
         self.shared.done.store(total - received, Ordering::SeqCst);
         // Repartition only bytes that have not yet been received, including
         // after a change in the connection count.
-        while gaps.len() < self.count && !gaps.is_empty() {
+        while gaps.len() < limit && !gaps.is_empty() {
             let mut best = 0usize;
             for i in 1..gaps.len() {
                 if gaps[i].remaining() > gaps[best].remaining() {
@@ -926,7 +984,7 @@ impl Transfer {
             gaps[best].end = mid;
             gaps.insert(best + 1, Gap::new(mid, e));
         }
-        let lanes = self.count.min(gaps.len());
+        let lanes = limit.min(gaps.len());
         self.set_stage("Downloading");
         self.set_note(&format!(
             "{} connection{} · byte ranges supported",

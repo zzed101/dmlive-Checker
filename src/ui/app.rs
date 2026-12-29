@@ -924,6 +924,8 @@ impl App {
             ID_CHECK_AUTO if code == BN_CLICKED => {
                 self.state.settings.extract = unsafe { ctl::check_get(self.auto) };
                 if !self.state.settings.extract { self.state.settings.delete_zip = false; }
+                self.sync_extraction();
+                self.update_jobs();
                 self.save();
             }
             ID_BTN_PAUSEALL => self.pause_all(),
@@ -1102,8 +1104,10 @@ impl App {
                     .collect();
                 self.copy_lines(urls);
             }
-            M_JOB_EXTRACT => self.set_extract(true),
-            M_JOB_KEEPZIP => self.set_extract(false),
+            M_JOB_EXTRACT => self.set_extract(Some(true)),
+            M_JOB_KEEPZIP => self.set_extract(Some(false)),
+            M_JOB_DEFAULT => self.set_extract(None),
+            M_JOB_SAVED => self.extract_saved(),
             _ => {}
         }
     }
@@ -1131,6 +1135,7 @@ impl App {
                 let review = !first && !changed && !self.state.packages.is_empty() &&
                     ((new_opts.auto_tour && !old.auto_tour) || (new_opts.concert_folders && !old.concert_folders));
                 self.state.settings = new_opts;
+                self.sync_extraction();
                 self.state.configured = true;
                 if changed {
                     self.disk = Disk::default();

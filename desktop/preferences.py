@@ -105,6 +105,7 @@ def settings(app):
             return
         app.opts.update(values)
         app.queue.auto.set(values["extract"])
+        app.queue.sync_extraction()
         app.schedule()
         app.save()
         w.destroy()

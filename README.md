@@ -79,6 +79,12 @@ Right-click a heading to choose columns. Drag headings to reorder, drag dividers
 
 By default the ZIP stays intact. Enable **Extract downloads** for automatic extraction. This also makes **Delete ZIP after extraction** available. Deletion is off by default. When enabled, the app reads the finished files back and compares every file’s size and CRC-32 with the archive before removing it. Failed verification leaves the ZIP in place.
 
+The extraction setting also applies to unfinished jobs. To override it, right-click a waiting or paused download. **Use auto-extract setting** returns that job to the default. Enabling deletion affects new downloads only.
+
+To unpack an already completed ZIP, select its row on **Downloads** and right-click **Extract saved ZIPs and keep originals**. You can select several rows at once. This works offline and leaves the ZIPs intact.
+
+Windows keeps partial downloads in folders ending in `.work`. It retries timeouts twice with fewer connections. If a download still fails, select it and click **Retry**. Leave the work folder in place to preserve resumable data.
+
 Set simultaneous files and connections per file on **Downloads**. Pause, resume or remove selected jobs there. On macOS and Linux, a new transfer can use up to four connections when the server supports ranges and supplies a strong file identifier. Smaller ZIPs and other servers use a single connection.
 
 **Add link…** accepts a direct DM Live ZIP URL. A recording page lets you choose sources. On macOS and Linux the page must already be indexed. Only queue files you have permission to download.

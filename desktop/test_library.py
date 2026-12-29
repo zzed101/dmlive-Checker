@@ -181,3 +181,13 @@ class Collection(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             reader.export_images(self.root, pics[::-1])
         self.assertEqual((self.root/"01 - sample.png").read_bytes(), b"first")
+
+    def test_extract_from_download_history(self):
+        from transfers import Transfer
+        task = Transfer()
+        opts = dict(saved_zip=str(self.path), saved_size=self.path.stat().st_size, delete=True)
+        with patch.object(core,"request",side_effect=AssertionError("unexpected network request")):
+            paths = task.work(self.root,self.name,self.records[self.name],opts)
+            self.assertIn(self.path,paths)
+            self.assertIn(self.path.with_suffix(""),paths)
+            self.assertEqual((self.path.with_suffix("")/"a/b.txt").read_bytes(),b"sample")

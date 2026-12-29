@@ -170,6 +170,10 @@ pub struct Job {
     pub message: Option<String>,
     pub extract: bool,
     pub delete_zip: bool,
+    /// An explicit per-job choice takes precedence over the shared checkbox.
+    pub extract_override: bool,
+    /// A manual extraction must never turn into a network request or ZIP deletion.
+    pub local_only: bool,
     pub status: Phase,
     pub size: i64,
     pub partial: i64,
@@ -195,6 +199,8 @@ impl Job {
             message: None,
             extract,
             delete_zip: false,
+            extract_override: false,
+            local_only: false,
             status: Phase::Waiting,
             size: 0,
             partial: 0,
@@ -204,6 +210,31 @@ impl Job {
             last_time: 0,
             diag: None,
         }
+    }
+
+    pub fn sync_extraction(&mut self, enabled: bool, delete: bool) {
+        if self.finished() || self.extract_override || self.local_only {
+            return;
+        }
+        // Never retroactively enable deletion for a previously queued ZIP.
+        let remove = enabled && delete && self.delete_zip;
+        if let Some(active) = &self.active {
+            if !active.set_extraction(enabled, remove) { return; }
+        }
+        self.extract = enabled;
+        self.delete_zip = remove;
+    }
+
+    pub fn can_extract_saved(&self) -> bool {
+        self.finished() && !self.running() && self.target().is_file() && !self.folder().exists()
+    }
+
+    pub fn queue_saved(&mut self) {
+        self.local_only = true;
+        self.extract = true;
+        self.delete_zip = false;
+        self.status = Phase::Waiting;
+        self.message = None;
     }
 
     pub fn work(&self) -> PathBuf {
@@ -423,6 +454,8 @@ pub fn to_xml(state: &State) -> String {
             s.push_str(&format!("      <Name>{}</Name>\r\n", xml::escape_text(&j.name)));
             s.push_str(&format!("      <Root>{}</Root>\r\n", xml::escape_text(&j.root)));
             if j.extract && j.delete_zip { s.push_str("      <DeleteZip>true</DeleteZip>\r\n"); }
+            if j.extract_override { s.push_str("      <ExtractOverride>true</ExtractOverride>\r\n"); }
+            if j.local_only { s.push_str("      <LocalOnly>true</LocalOnly>\r\n"); }
             if j.concert { s.push_str("      <ConcertFolder>true</ConcertFolder>\r\n"); }
             if let Some(root) = &j.collection {
                 s.push_str(&format!("      <Collection>{}</Collection>\r\n",xml::escape_text(root)));
@@ -513,6 +546,8 @@ fn job_from_xml(e: &xml::Element) -> Result<Job, String> {
             "Collection" => j.collection = Some(c.text.clone()),
             "Message" => j.message = Some(c.text.clone()),
             "DeleteZip" => j.delete_zip = parse_bool(&c.text)?,
+            "ExtractOverride" => j.extract_override = parse_bool(&c.text)?,
+            "LocalOnly" => j.local_only = parse_bool(&c.text)?,
             "Extract" => j.extract = parse_bool(&c.text)?,
             "Status" => {
                 j.status = Phase::parse(&c.text)
@@ -522,6 +557,10 @@ fn job_from_xml(e: &xml::Element) -> Result<Job, String> {
             "Partial" => j.partial = parse_i64(&c.text)?,
             _ => {}
         }
+    }
+    if j.local_only {
+        j.extract = true;
+        j.delete_zip = false;
     }
     // Jobs that were running when the process ended are queued again.
     if j.status == Phase::Waiting {

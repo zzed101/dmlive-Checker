@@ -138,6 +138,8 @@ pub const M_JOB_DETAILS: u32 = 1201;
 pub const M_JOB_COPYURL: u32 = 1202;
 pub const M_JOB_EXTRACT: u32 = 1203;
 pub const M_JOB_KEEPZIP: u32 = 1204;
+pub const M_JOB_SAVED: u32 = 1205;
+pub const M_JOB_DEFAULT: u32 = 1206;
 
 pub const WM_TRAY: u32 = WM_APP + 1;
 pub const WM_RESTORE: u32 = WM_APP + 2;

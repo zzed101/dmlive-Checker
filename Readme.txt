@@ -1,4 +1,4 @@
-dmlive Checker 2.13.0   |   Windows x64, x86 and ARM64
+dmlive Checker 2.13.1   |   Windows x64, x86 and ARM64
 =====================================
 
 Getting started
@@ -270,11 +270,16 @@ Range-capable servers with a strong ETag or Last-Modified date support
 persistent partial transfers. Completed spans are checkpointed every four
 seconds and on pause. If the validator changes the transfer restarts.
 Servers lacking these features use one stream and start over on resume.
+A timeout triggers up to two retries with fewer connections. Leave .work
+folders in place so Retry can reuse partial downloads.
 Exit preserves queued work for next launch. Explicitly paused jobs stay
 paused. A lower parallel-file limit takes effect as running jobs finish.
 
-Auto-extract is off by default. Change it before adding a job, or right-click
-a queued or paused row to change that job. The app checks ZIP structure
+Auto-extract is off by default. It applies to queued, paused, retried and
+active transfers until extraction starts. Right-click a waiting or paused
+job to override the setting or restore the default. Completed ZIPs stay
+untouched. To extract them, select their rows on Downloads and right-click
+Extract saved ZIPs and keep originals. The app checks ZIP structure
 before publishing the file. Extraction checks each file's size and CRC-32
 in a staging directory. A matching top-level folder is not repeated.
 Delete ZIP after extraction is off by default. When you select it before

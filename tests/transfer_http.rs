@@ -409,3 +409,74 @@ fn only_the_concert_directory_can_be_created() {
     assert!(!root.join("missing").exists());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn retry_stalled_range_then_extract_with_live_setting() {
+    let root = temp_root("timeout");
+    let data = pseudo_random(2 * 1024 * 1024, 17);
+    let zip = stored_zip("show/data.bin", &data);
+    let server = TestServer::start(zip.clone());
+    server.state.stall_once.store(true, Ordering::SeqCst);
+    let mut job = make_job("show.zip", &root, false);
+    let worker = Transfer::with_endpoint(&job, 3, Some(server.base_url()));
+    job.active = Some(worker.shared());
+    let handle = thread::spawn(move || worker.run());
+    assert!(wait_until(|| job.active.as_ref().unwrap().done() > 0, 10));
+    job.sync_extraction(true, true);
+    assert!(job.extract && !job.delete_zip);
+    handle.join().unwrap().unwrap();
+    assert_eq!(fs::read(job.folder().join("data.bin")).unwrap(), data);
+    assert_eq!(fs::read(job.target()).unwrap(), zip);
+    assert!(!job.work().exists());
+    // Each probe costs one byte. No already received range should be resent.
+    assert_eq!(server.state.traffic.load(Ordering::SeqCst) as usize, zip.len()+2);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn saved_zip_is_local_only_and_preserved_after_restore() {
+    use dmlive_checker::state::{from_xml, to_xml, State, Phase};
+    let root = temp_root("saved");
+    let zip = stored_zip("show/track.bin", b"fixture");
+    let server = TestServer::start(zip.clone());
+    let mut job = make_job("show.zip", &root, false);
+    job.status = Phase::Complete;
+    job.size = zip.len() as i64;
+    fs::write(job.target(), &zip).unwrap();
+    assert!(job.can_extract_saved());
+    job.queue_saved();
+    let mut state = State::default();
+    state.jobs.push(job);
+    let mut job = from_xml(&to_xml(&state)).unwrap().jobs.remove(0);
+    job.sync_extraction(false, true);
+    assert!(job.local_only && job.extract && !job.delete_zip);
+    let run = || Transfer::with_endpoint(&job, 1, Some(server.base_url())).run();
+    fs::remove_file(job.target()).unwrap();
+    assert!(run().is_err());
+    fs::write(job.target(), &zip).unwrap();
+    run().unwrap();
+    assert_eq!(fs::read(job.folder().join("track.bin")).unwrap(), b"fixture");
+    assert!(run().is_err());
+    assert_eq!(fs::read(job.target()).unwrap(), zip);
+    assert_eq!(server.state.traffic.load(Ordering::SeqCst), 0);
+    assert!(!job.work().exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn queue_defaults_respect_explicit_choices() {
+    use dmlive_checker::state::{from_xml, to_xml, State, Phase};
+    let mut state = State::default();
+    for phase in [Phase::Paused, Phase::Waiting, Phase::Error, Phase::Complete] {
+        let mut job = make_job("show.zip", &PathBuf::from(r"C:\Music"), false);
+        job.status = phase;
+        state.jobs.push(job);
+    }
+    state.jobs[1].extract_override = true;
+    let mut saved = from_xml(&to_xml(&state)).unwrap();
+    for job in &mut saved.jobs {
+        job.sync_extraction(true, true);
+        assert!(!job.delete_zip);
+    }
+    assert_eq!(saved.jobs.iter().map(|j|j.extract).collect::<Vec<_>>(), [true,false,true,false]);
+}

@@ -1,12 +1,8 @@
-## A consistent desktop layout
+## Automatic extraction and download recovery
 
-macOS and Linux now use the Windows layout for Recordings, Downloads, Settings, Review moves and the Reader. The colors, controls, striped tables and keyboard shortcuts follow the same conventions. File pickers and window frames stay native.
+- Changing **Extract downloads** now updates unfinished transfers, including queued jobs and retries. Explicit choices made from a job’s context menu take priority.
+- To unpack completed ZIPs, select them on **Downloads**, right-click and choose **Extract saved ZIPs and keep originals**. This works offline and never deletes the originals.
+- Windows automatically retries a timed-out transfer up to twice with fewer connections. It rechecks the server’s file identifier before reusing partial data. If a job already shows **Error**, select it and click **Retry**.
+- Fixed handling of large download ranges on 32-bit Windows.
 
-- Filter the catalogue below the search bar. Right-click a heading to customize columns on either tab.
-- Set parallel downloads and connections per file. Pause, resume or remove individual jobs.
-- Open **Settings** to assign tours, preview concert names, move selected recordings or manage Reader storage.
-- Switch between recording and concert notes, zoom and pan images, or save pictures and Markdown.
-
-On macOS and Linux, open articles once to keep them offline. Unfinished downloads restart from the beginning after quitting. Windows retains automatic Reader synchronization and partial download recovery.
-
-Close the app before upgrading. Choose **Windows-x64.msi** for most Windows PCs, **macOS-universal.pkg** on Mac or **_all.deb** on Debian and Ubuntu. Installers are unsigned.
+Enabling **Delete ZIP after extraction** only authorizes deletion for new downloads. Existing ZIPs are preserved. Close the app before upgrading. Installers are unsigned.
