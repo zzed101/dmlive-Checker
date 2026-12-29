@@ -197,8 +197,6 @@ class Collection(unittest.TestCase):
             sub = self.root / folder
             sub.mkdir()
             (sub/"other.ZIP").write_bytes(self.path.read_bytes())
-        outside,issues = core.find_zips(self.root, {self.name}, self.root/"Tour")
-        self.assertIn(self.path, [p for p,_ in outside])
         items,issues = core.find_zips(self.root,{self.name})
         self.assertEqual(len(items),1)
         self.assertEqual(len(issues),1)

@@ -317,13 +317,11 @@ class Checker:
         self.win.after(100, poll)
 
     def find_zips(self):
-        from tkinter import filedialog
-        path = filedialog.askdirectory(parent=self.win, initialdir=self.root, mustexist=True,
-                                       title="Search this folder and its subfolders for ZIPs")
-        if not path:
+        root, busy = self.root, set(self.queue.names)
+        if not root.is_dir():
+            self.info("Check the recording folder in Settings. If it is on an external drive, connect the drive and try again.")
             return
-        root, busy, collection = Path(path).resolve(), set(self.queue.names), self.root
-        self.run("Looking for ZIPs…", lambda: core.find_zips(root, busy, collection),
+        self.run("Looking for ZIPs…", lambda: core.find_zips(root, busy),
                  lambda result: preferences.zip_review(self, root, result))
 
     def rescan(self):

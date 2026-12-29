@@ -385,9 +385,6 @@ impl Harness {
         if tray {
             cmd.arg("/tray");
         }
-        if _name == "bulk" {
-            cmd.env("DMLIVE_TEST_ZIP_ROOT", coll.with_file_name("External"));
-        }
         let child = cmd
             .env("DMLIVE_TEST_PROFILE", std::process::id().to_string())
         .env("LOCALAPPDATA", appdata)
@@ -1730,7 +1727,10 @@ fn ui_bulk_zip_review_and_retry_all() {
             fs::write(j.target(),&data).unwrap();
             state.jobs.push(j);
         }
-        let dir=coll.with_file_name("External").join("Tour").join("Concert");
+        let dir=coll.join("Tour").join("Concert");
+        let external=coll.with_file_name("External");
+        fs::create_dir_all(&external).unwrap();
+        fs::write(external.join("outside.zip"),&data).unwrap();
         fs::create_dir_all(dir.join("existing")).unwrap();
         fs::create_dir_all(dir.join(".dmlive-job.work")).unwrap();
         for name in ["existing.zip","first.zip","second.ZIP",".dmlive-job.work/partial.zip"] {
@@ -1764,6 +1764,7 @@ fn ui_bulk_zip_review_and_retry_all() {
         }
         assert_eq!(dir.join("first.zip").exists(),!delete);
         assert_eq!(dir.join("second.ZIP").exists(),!delete);
+        assert!(external.join("outside.zip").exists() && !external.join("outside").exists());
         assert!(dir.join("existing.zip").exists());
         assert!(!dir.join("existing/sample.bin").exists());
         assert!(dir.join(".dmlive-job.work/partial.zip").exists());

@@ -43,13 +43,12 @@ pub unsafe fn notify(list:HWND,code:u32,lp:LPARAM)->LRESULT {
             let text=if cells[1].is_empty() {
                 format!("Skipped    {}\r\nReason     {}",cells[0],cells[2])
             } else {
+                let current=if cells[1]=="Recording folder" {PathBuf::new()} else {PathBuf::from(&cells[1])};
                 if !GetPropW(list,util::wide("ExtractReview").as_ptr()).is_null() {
-                    let current=if cells[1]=="." {PathBuf::new()} else {PathBuf::from(&cells[1])};
                     let info=format!("ZIP       {}\r\nFolder   {}",current.join(&cells[0]).display(),current.join(&cells[2]).display());
                     SetWindowTextW(detail,util::wide(&info).as_ptr());
                     return 0;
                 }
-                let current=if cells[1]=="Recording folder" {PathBuf::new()} else {PathBuf::from(&cells[1])};
                 let dest=match cells[2].strip_prefix("+  ") {
                     Some(child)=>current.join(child),None=>PathBuf::from(&cells[2])
                 };
@@ -366,7 +365,7 @@ pub unsafe fn tick(hwnd:HWND) {
         }};
         let kind=if i.folder {"Folder"} else {"ZIP"};
         ctl::list_add_row(list,&[if i.inferred {"By date"} else {kind},&i.source.file_name().unwrap().to_string_lossy(),
-            if current.is_empty() && r.extract {"."} else if current.is_empty() {"Recording folder"} else {&current},&target]);
+            if current.is_empty() {"Recording folder"} else {&current},&target]);
     }
     SendMessageW(list,WM_SETREDRAW,1,0);
     ctl::redraw_columns(list);
@@ -382,8 +381,8 @@ pub unsafe fn tick(hwnd:HWND) {
     }
     let note=if r.extract {
         if remaining==0 {"No pending ZIPs. Existing destination folders are skipped."}
-        else if r.delete {"Includes ZIPs in subfolders. Originals will be deleted only after verification."}
-        else {"Includes ZIPs in subfolders. Originals will be kept. Use Ctrl or Shift to select rows."}
+        else if r.delete {"All collection folders included. Originals will be deleted only after verification."}
+        else {"All collection folders included. Originals will be kept. Use Ctrl or Shift to select rows."}
     } else if remaining>0 {
         if pending.iter().any(|i|i.inferred) {"Ctrl or Shift selects multiple rows. Check matches marked By date before moving."}
         else {"Use Ctrl or Shift to select multiple rows. A + marks a subfolder inside the current folder."}
@@ -518,16 +517,12 @@ pub unsafe fn command(ptr:*mut DialogData,id:u32) {
 }
 
 pub unsafe fn show(owner:HWND,o:Options) { review(owner,o,false); }
-pub unsafe fn extract(owner: HWND, mut o: Options) {
-    let choose = || folder_browse(owner, &o.folder, "Search this folder and its subfolders for ZIPs");
-    #[cfg(feature = "ui-tests")]
-    let folder = std::env::var("DMLIVE_TEST_ZIP_ROOT").ok().or_else(choose);
-    #[cfg(not(feature = "ui-tests"))]
-    let folder = choose();
-    if let Some(path) = folder {
-        o.folder = path;
-        review(owner, o, true);
+pub unsafe fn extract(owner: HWND, o: Options) {
+    if !Path::new(&o.folder).is_dir() {
+        error_box(owner, "Check the recording folder in Settings. If it is on an external drive, connect the drive and try again.");
+        return;
     }
+    review(owner, o, true);
 }
 
 unsafe fn review(owner:HWND,o:Options,extract:bool) {

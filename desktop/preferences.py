@@ -523,7 +523,7 @@ def zip_review(app, root, result):
     w.minsize(768,406)
     head = label(w,"",20,13,-40,"bold")
     notice = ("Originals will be deleted only after verification." if delete else "Originals will be kept.")
-    label(w,"Includes ZIPs in subfolders. "+notice,20,40,-40,"muted")
+    label(w,"All collection folders included. "+notice,20,40,-40,"muted")
     table = place(Grid(w,{"Type":86,"Recording":300,"Current folder":220,"Extracted folder / reason":310},
                        weights={"Recording":32,"Current folder":24,"Extracted folder / reason":44}),20,73,-40,-215)
     details = text_box(w,20,-132,-40,70)
@@ -548,7 +548,7 @@ def zip_review(app, root, result):
             rows[f"s{i}"]={"Type":"Skipped","Recording":file,"Extracted folder / reason":why}
         for i,(path,_) in enumerate(items):
             rows[str(i)]={"Type":"ZIP","Recording":path.name,
-                          "Current folder":str(path.parent.relative_to(root)) if path.parent!=root else ".",
+                          "Current folder":str(path.parent.relative_to(root)) if path.parent!=root else "Recording folder",
                           "Extracted folder / reason":path.stem}
         table.selection_set([])
         table.set_rows(rows)

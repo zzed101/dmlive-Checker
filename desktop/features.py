@@ -45,10 +45,12 @@ def folder(pattern, concert):
 def properties(name):
     low = name.lower()
     tokens = set(re.split(r"[._-]", low))
+    if re.search(r"\.(?:ca-14|sp-cmc-2)\.", low):
+        tokens.add("aud")
     kind = "Unknown"
     for label, keys in [("Matrix", "matrix mtx"), ("Soundboard", "sbd soundboard"),
                         ("Pro-shot", "proshot amazonmusic webcast livestream"),
-                        ("FM", "fm prefm"), ("Audience", "aud audience dpa4061 ca14 okmiip km185")]:
+                        ("FM", "fm prefm"), ("Audience", "aud audience dpa4061 dpa4061sgs ca14 okmiip okmiipop km185 at943")]:
         if tokens.intersection(keys.split()) or (label == "Pro-shot" and "amazon.music" in low):
             kind = label
             break

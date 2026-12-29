@@ -1,4 +1,4 @@
-dmlive Checker 2.15.0   |   Windows x64, x86 and ARM64
+dmlive Checker 2.16.0   |   Windows x64, x86 and ARM64
 =====================================
 
 Getting started
@@ -283,11 +283,10 @@ untouched. To extract them, select their rows on Downloads and right-click
 Extract saved ZIPs and keep originals. The app checks ZIP structure
 before publishing the file. Extraction checks each file's size and CRC-32
 in a staging directory. A matching top-level folder is not repeated.
-On Recordings, choose Find and extract ZIPs. Pick any folder to search
-it and its subfolders without changing your recording folder. Review the
-list and extract selected items or all eligible ZIPs beside the originals.
-This includes unrelated archives. Check the deletion setting before you
-confirm.
+On Recordings, choose Find and extract ZIPs to scan your entire recording
+folder, including subfolders. The search ignores the current filter and
+download history. Review the list before choosing Extract selected or
+Extract all. This includes unrelated ZIPs. Check the deletion setting.
 
 Delete ZIP after extraction is off by default. When you select it before
 queueing a release, the checker reads the extracted files back and compares

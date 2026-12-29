@@ -1,72 +1,76 @@
-<p align="center"><img src="assets/dm-live-logo-check.svg" width="100" alt="dm/live"></p>
+<div align="center">
 
-# dmlive Checker
+<a href="https://github.com/zzed101/dmlive-Checker/releases/latest"><img src="assets/dm-live-logo-check.svg" width="136" height="136" alt="dm/live"></a>
 
-Depeche Mode collectors can compare their ZIPs and extracted folders with the [DM Live wiki](https://dmlive.wiki/) and download the sources they’re missing.
+<h1>dmlive Checker</h1>
 
-![The Recordings tab shows two sources per concert, their local status and the Find and extract ZIPs button. Sample collection.](assets/recordings.png)
+**Track your Depeche Mode recordings against the [DM Live wiki](https://dmlive.wiki/), down to each source and ZIP.**
 
-**[Download the latest release](https://github.com/zzed101/dmlive-Checker/releases/latest)** · [Windows guide](Readme.txt) · [Report a problem](https://github.com/zzed101/dmlive-Checker/issues)
+[![Latest release](https://img.shields.io/github/v/release/zzed101/dmlive-Checker?label=Release&color=7953a9&style=for-the-badge)](https://github.com/zzed101/dmlive-Checker/releases/latest)
+[![Installer builds](https://img.shields.io/github/actions/workflow/status/zzed101/dmlive-Checker/installers.yml?branch=main&label=Installers&style=for-the-badge)](https://github.com/zzed101/dmlive-Checker/actions/workflows/installers.yml)
+[![Downloads](https://img.shields.io/github/downloads/zzed101/dmlive-Checker/total?color=7953a9&style=for-the-badge)](https://github.com/zzed101/dmlive-Checker/releases)
+
+**[Download](https://github.com/zzed101/dmlive-Checker/releases/latest) · [Install](#installation) · [Documentation](DOCS.md) · [Release notes](https://github.com/zzed101/dmlive-Checker/releases) · [Build from source](#build-from-source) · [Report a problem](https://github.com/zzed101/dmlive-Checker/issues)**
+
+</div>
+
+![Recordings in dark mode with several sources and editions of the April 2024 Cologne shows](assets/recordings.png)
+
+*The screenshots use [22 indexed ZIPs](desktop/sample.tsv) from Cologne, Budapest and Paris. The local files, queue and new-release flags are staged to show the different statuses.*
+
+## Installation
+
+Open the **[latest release](https://github.com/zzed101/dmlive-Checker/releases/latest)** and expand **Assets**. Download one installer. The source archives are for developers.
+
+| System | Choose the file ending in | Install and open |
+| --- | --- | --- |
+| Windows 10 or 11 | `Windows-x64.msi` for most PCs, `Windows-arm64.msi` for Windows on ARM, or `Windows-x86.msi` for 32-bit Windows | Double-click the MSI. Choose the installation folder and whether to create a desktop shortcut. Click **Install**, then **Finish**. Open **dmlive Checker** from Start. |
+| macOS, Apple silicon or Intel | `macOS-universal.pkg` | Open the package and follow Installer. Launch **dmlive Checker** from Applications. |
+| Debian or Ubuntu with Python 3.10+ | `_all.deb` | Open the package in your software installer. Click **Install**, then search for **dmlive Checker** in the applications menu. |
+
+> [!NOTE]
+> The installers are unsigned. Windows or macOS may warn you or block installation. Each release includes `SHA256SUMS.txt` for checking downloads.
+
+**Updating?** Choose **Settings → About → Check for updates**. To install a release manually, quit the running copy first. On Windows, right-click the tray icon and choose **Exit**.
 
 ## First scan
 
-1. Download the installer for your system. On most Windows PCs, choose **Windows-x64.msi**. Run it and open **dmlive Checker** from Start.
-2. In **Settings**, choose the folder that holds your collection. The scan includes subfolders. An empty folder works too.
-3. Click **Check now**. On **Recordings**, choose **Missing** to see which sources you still need.
+1. Choose the top folder of your collection. Subfolders count. If you’re starting from scratch, choose an empty folder.
+2. Save your settings and let the first scan finish. **Check now** refreshes the wiki index. **Rescan folder** checks your local files.
+3. Choose **Missing** on **Recordings**. Select the sources you want and click **Download**. You can follow their progress on **Downloads**.
 
-<details>
-<summary>Install and launch from a terminal</summary>
+The first check can take a while. On Windows it also starts saving wiki pages and images for offline use. The app only downloads recording ZIPs you queue.
 
-Run the commands for your system in the folder containing the downloaded installer. These examples use 2.15.0.
+## Working with recordings
 
-**Windows PowerShell** · Replace `x64` with `arm64` for Windows on ARM or `x86` for 32-bit Windows.
+- **Compare releases.** One source can have several editions. Filter by tour, recording type, format, codec, quality or size. Right-click a heading to choose columns.
+- **Unpack an existing collection.** **Recordings → Find and extract ZIPs…** checks the entire recording folder, including subfolders. Review the list and extract selected ZIPs or all eligible ones.
+- **Organize by show.** Assign tour folders and choose how to name concert folders. Preview moves before changing existing files.
+- **Read the source notes.** Right-click a recording to open its source or concert article. View photos, save images or export Markdown.
+
+![Light mode with the Quality filter set to 24 bit / 96 kHz](assets/filters.png)
+
+**[Read the user guide](DOCS.md)** · [Matching rules](DOCS.md#matching) · [Download recovery](DOCS.md#downloads) · [ZIP extraction](DOCS.md#extraction) · [Folder patterns](DOCS.md#organization) · [Offline Reader](DOCS.md#reader)
+
+## Build from source
+
+Clone the repository or unpack the source archive. Run the commands from the project root.
+
+**Windows** requires stable Rust with the MSVC toolchain, Visual Studio C++ Build Tools and the Windows SDK.
 
 ```powershell
-$msi = Resolve-Path .\dmlive-Checker-2.15.0-Windows-x64.msi
-$setup = Start-Process msiexec.exe -ArgumentList "/i `"$msi`"" -Wait -PassThru
-if ($setup.ExitCode -eq 0) { Start-Process (Join-Path ([Environment]::GetFolderPath('Programs')) 'dmlive Checker.lnk') }
+cargo build --locked --release
+.\target\release\dmliveChecker.exe
 ```
 
-**macOS** · Apple silicon and Intel
+**macOS and Linux** use Python and Tk. With Python 3.11+, Tk and Pillow installed, run the desktop client directly.
 
 ```sh
-sudo installer -pkg ./dmlive-Checker-2.15.0-macOS-universal.pkg -target / && open -a "dmlive Checker"
+python3 desktop/checker.py
 ```
 
-**Debian or Ubuntu** · Python 3.10 or later
+See [BUILD.md](BUILD.md) for tests, packaging and release checks.
 
-```sh
-sudo apt install ./dmlive-checker_2.15.0_all.deb && dmlive-checker
-```
+---
 
-</details>
-
-> [!NOTE]
-> Installers are unsigned. Windows or macOS may display a warning or block installation. Each release includes `SHA256SUMS.txt`.
-
-## Working with a collection
-
-- **Compare sources.** Filter by tour, recording type or file format. Choose which columns to show.
-- **Unpack existing ZIPs.** Under **Recordings → Find and extract ZIPs…**, pick any folder. Review the results and extract selected ZIPs or all eligible ones beside their originals. Your recording folder stays set to its original path.
-- **Organize by show.** Assign tour folders, customize concert folder names and review proposed moves before applying them.
-- **Resume downloads.** **Resume all** retries failed jobs and continues paused ones. Start with one file and two connections per file.
-- **Read offline.** Open concert notes, source details and images from the recording’s context menu. Windows caches pages automatically. macOS and Linux save pages as you open them.
-
-> [!WARNING]
-> The ZIP search includes unrelated archives in subfolders. If **Delete ZIP after extraction** is enabled, the app removes each selected ZIP after checking the extracted files against its sizes and CRC-32 values.
-
-<details>
-<summary>Platform differences and updates</summary>
-
-| | Windows | macOS and Linux |
-| --- | --- | --- |
-| Background checks | Runs in the system tray | Keep the app open or minimized |
-| After a restart | Reuses partial data when the server supports it | Unfinished files restart when you resume the queue |
-| Technical details | Wiki metadata and local files | Package names, completed transfers and local files |
-| Settings → About → Check for updates | Verifies the MSI checksum and offers installation | Opens the release page |
-
-</details>
-
-[Build from source](BUILD.md) · [Release history](https://github.com/zzed101/dmlive-Checker/releases)
-
-Independent project. No recordings are bundled. Wiki articles, photos and recording credits belong to their contributors.
+Independent project. No recordings are bundled. Wiki articles, photographs and recording credits belong to their contributors.

@@ -86,16 +86,16 @@ def wizard(table):
             events.append((current, name, event, arg, "1", i))
 
     current = ""
-    page("SetupDlg", "Install [ProductName] [ProductVersion]", "Path", "Install", "Cancel")
-    control("Description", "Text", 18, 44, 344, 33,
-            "Close dmlive Checker before installing. Setup installs the app for your Windows account and adds a Start menu shortcut.")
-    control("Label", "Text", 18, 84, 344, 14, "Installation folder")
-    control("Path", "PathEdit", 18, 100, 266, 19, "", "Browse", "INSTALLDIR")
-    button("Browse", "&Browse...", 292, 100, "Install", ("[PICKDIR]", "[INSTALLDIR]"), ("SpawnDialog", "FolderDlg"))
-    control("Hint", "Text", 18, 131, 344, 28,
-            "Choose a writable location. Your recordings and settings stay where they are.")
-    button("Install", "&Install", 216, 178, "Cancel", ("SetTargetPath", "INSTALLDIR"), ("EndDialog", "Return"))
-    button("Cancel", "Cancel", 292, 178, "Path", ("EndDialog", "Exit"))
+    page("SetupDlg", "Install [ProductName] [ProductVersion]", "Path", "Install", "Cancel", 185)
+    control("Description", "Text", 18, 43, 344, 17,
+            "The app will appear in the Start menu for this Windows account.")
+    control("Label", "Text", 18, 67, 344, 14, "Installation folder")
+    control("Path", "PathEdit", 18, 82, 266, 19, "", "Browse", "INSTALLDIR")
+    button("Browse", "&Browse...", 292, 82, "Desktop", ("[PICKDIR]", "[INSTALLDIR]"), ("SpawnDialog", "FolderDlg"))
+    control("Desktop", "CheckBox", 18, 111, 344, 18, "Create a &desktop shortcut", "Install", "DESKTOPSHORTCUT")
+    table("CheckBox", "Property Value", "s72 L64", "Property", [("DESKTOPSHORTCUT", "1")])
+    button("Install", "&Install", 216, 155, "Cancel", ("SetTargetPath", "INSTALLDIR"), ("EndDialog", "Return"))
+    button("Cancel", "Cancel", 292, 155, "Path", ("EndDialog", "Exit"))
 
     page("FolderDlg", "Choose installation folder", "Drives", "OK", "Cancel", 290)
     control("Drives", "DirectoryCombo", 18, 48, 266, 90, "", "Up", "PICKDIR", 3+131072+262144+524288)
@@ -106,14 +106,14 @@ def wizard(table):
     button("Cancel", "Cancel", 292, 260, "Drives", ("EndDialog", "Return"))
 
     page("ProgressDlg", "[ProductName] Setup", "Progress", "", "", 140, False)
-    control("Info", "Text", 18, 46, 344, 18, "Please wait while Windows applies the changes.")
+    control("Info", "Text", 18, 46, 344, 18, "Updating files and shortcuts...")
     control("Progress", "ProgressBar", 18, 70, 344, 12, flags=65537)
     table("EventMapping", "Dialog_ Control_ Event Attribute", "s72 s50 s50 s50",
           "Dialog_ Control_ Event", [("ProgressDlg", "Progress", "SetProgress", "Progress")])
     for name, title, detail in [
         ("FinishDlg", "Setup complete", "[FINISHTEXT]"),
-        ("CancelDlg", "Setup canceled", "Run the installer again when you are ready."),
-        ("ErrorDlg", "Setup failed", "Close the app and check that you can write to the installation folder before retrying.")]:
+        ("CancelDlg", "Setup canceled", "Setup stopped before it finished."),
+        ("ErrorDlg", "Setup failed", "Close dmlive Checker and try again. Choose a folder you can write to.")]:
         page(name, title, "Finish", "Finish", "Finish", 158)
         control("Info", "Text", 18, 46, 344, 65, detail)
         button("Finish", "&Finish", 292, 128, "Finish", ("EndDialog", "Return"))
@@ -124,11 +124,16 @@ def wizard(table):
     table("ControlEvent", "Dialog_ Control_ Event Argument Condition Ordering",
           "s72 s50 s50 l255 S255 I2", "Dialog_ Control_ Event Argument Condition", events)
     table("CustomAction", "Action Type Source Target", "s72 i2 S72 S255", "Action", [
-        ("InstalledText", 51, "FINISHTEXT", "Installation successful. Open dmlive Checker from the Start menu. Installed in [INSTALLDIR]"),
-        ("RemovedText", 51, "FINISHTEXT", "dmlive Checker was removed. Your recordings have been kept.")])
+        ("RestoreDesktop", 51, "DESKTOPSHORTCUT", "1"),
+        ("ClearDesktop", 51, "DESKTOPSHORTCUT", "[UnsetDesktopShortcut]"),
+        ("InstalledText", 51, "FINISHTEXT", "Open dmlive Checker from the Start menu."),
+        ("RemovedText", 51, "FINISHTEXT", "dmlive Checker was removed. Your recordings are still in place.")])
     table("InstallUISequence", "Action Condition Sequence", "s72 S255 I2", "Action", [
         ("FindRelatedProducts", "NOT Installed", 25), ("LaunchConditions", "", 100),
-        ("AppSearch", "NOT INSTALLDIR", 400), ("CostInitialize", "", 800), ("FileCost", "", 900),
+        ("AppSearch", "NOT INSTALLDIR", 400),
+        ("RestoreDesktop", "PREVDESKTOP AND NOT DESKTOPSHORTCUT", 410),
+        ("ClearDesktop", 'DESKTOPSHORTCUT AND NOT (DESKTOPSHORTCUT="1")', 420),
+        ("CostInitialize", "", 800), ("FileCost", "", 900),
         ("CostFinalize", "", 1000), ("MigrateFeatureStates", "", 1200),
         ("SetupDlg", "NOT Installed", 1250), ("ProgressDlg", "", 1280), ("ExecuteAction", "", 1300),
         ("InstalledText", 'NOT (REMOVE~="ALL")', 1260), ("RemovedText", 'REMOVE~="ALL"', 1270),
@@ -172,19 +177,21 @@ def populate(db, tmp, platform, arch, size):
         "ProductCode": guid(arch + "/" + VERSION), "ProductVersion": VERSION,
         "ProductName": APP, "ProductLanguage": 1033, "Manufacturer": APP, "UpgradeCode": upgrade,
         "ARPCOMMENTS": "DM Live recording library and download manager", "ARPURLINFOABOUT": URL,
-        "DefaultUIFont": "Body", "ARPNOMODIFY": 1, "SecureCustomProperties": "OLDPRODUCTS;NEWERPRODUCTS;INSTALLDIR",
+        "DefaultUIFont": "Body", "ARPNOMODIFY": 1, "SecureCustomProperties": "OLDPRODUCTS;NEWERPRODUCTS;INSTALLDIR;DESKTOPSHORTCUT",
     }.items())
     table("Directory", "Directory Directory_Parent DefaultDir", "s72 S72 l255", "Directory", [
         ("TARGETDIR", "", "SourceDir"), ("LocalAppDataFolder", "TARGETDIR", "."),
         ("ProgramsDir", "LocalAppDataFolder", "Programs"),
         ("INSTALLDIR", "ProgramsDir", "DMLIVE~1|dmlive Checker"),
-        ("ProgramMenuFolder", "TARGETDIR", ".")])
+        ("ProgramMenuFolder", "TARGETDIR", "."), ("DesktopFolder", "TARGETDIR", ".")])
     table("Feature", "Feature Feature_Parent Title Description Display Level Directory_ Attributes",
           "s38 S38 L64 L255 I2 i2 S72 i2", "Feature", [("Main", "", APP, "", 1, 1, "INSTALLDIR", 0)])
     table("Component", "Component ComponentId Directory_ Attributes Condition KeyPath",
           "s72 S38 s72 i2 S255 S72", "Component",
-          [("Checker", guid("component/" + arch), "INSTALLDIR", 0 if arch == "x86" else 256, "", EXE)])
-    table("FeatureComponents", "Feature_ Component_", "s38 s72", "Feature_ Component_", [("Main", "Checker")])
+          [("Checker", guid("component/" + arch), "INSTALLDIR", 0 if arch == "x86" else 256, "", EXE),
+           ("DesktopLink", guid("desktop/" + arch), "DesktopFolder", 4 if arch == "x86" else 260,
+            'DESKTOPSHORTCUT="1"', "DesktopMarker")])
+    table("FeatureComponents", "Feature_ Component_", "s38 s72", "Feature_ Component_", [("Main", "Checker"), ("Main", "DesktopLink")])
     table("File", "File Component_ FileName FileSize Version Language Attributes Sequence",
           "s72 s72 l255 i4 S72 S20 I2 i4", "File",
           [(EXE, "Checker", "DMLIVE~1.EXE|" + EXE, size, VERSION + ".0", "1033", 16384, 1)])
@@ -192,8 +199,10 @@ def populate(db, tmp, platform, arch, size):
           "DiskId", [(1, 1, "", "#payload.cab", "", "")])
     table("Shortcut", "Shortcut Directory_ Name Component_ Target Arguments Description Hotkey Icon_ IconIndex ShowCmd WkDir",
           "s72 s72 l128 s72 s72 S255 L255 I2 S72 I2 I2 S72", "Shortcut",
-          [("StartMenu", "ProgramMenuFolder", "DMLIVE~1|" + APP, "Checker", "[#" + EXE + "]", "",
-            "Manage your DM Live recordings", "", "", "", 1, "INSTALLDIR")])
+          [(name, folder, "DMLIVE~1|" + APP, component, "[#" + EXE + "]", "",
+            "Open dmlive Checker", "", "", "", 1, "INSTALLDIR")
+           for name, folder, component in [("StartMenu", "ProgramMenuFolder", "Checker"),
+                                           ("Desktop", "DesktopFolder", "DesktopLink")]])
     table("Upgrade", "UpgradeCode VersionMin VersionMax Language Attributes Remove ActionProperty",
           "s38 S20 S20 S255 i4 S255 s72", "UpgradeCode VersionMin VersionMax Language Attributes", [
               (upgrade, "", VERSION, "", 1, "", "OLDPRODUCTS"),
@@ -202,21 +211,29 @@ def populate(db, tmp, platform, arch, size):
           [("Installed OR NOT NEWERPRODUCTS", "This or a newer version is already installed.")])
     key = r"Software\dmlive Checker\Setup"
     table("Registry", "Registry Root Key Name Value Component_", "s72 i2 l255 L255 L0 s72", "Registry",
-          [("Location", 1, key, "Folder", "[INSTALLDIR]", "Checker")])
+          [("Location", 1, key, "Folder", "[INSTALLDIR]", "Checker"),
+           ("DesktopMarker", 1, key, "DesktopShortcut", "1", "DesktopLink")])
     table("Signature", "Signature FileName MinVersion MaxVersion MinSize MaxSize MinDate MaxDate Languages",
           "s72 s255 S20 S20 I4 I4 I4 I4 S255", "Signature", [])
     table("RegLocator", "Signature_ Root Key Name Type", "s72 i2 s255 S255 I2", "Signature_",
-          [("PreviousFolder", 1, key, "Folder", 2 if arch == "x86" else 18)])
-    table("AppSearch", "Property Signature_", "s72 s72", "Property Signature_", [("INSTALLDIR", "PreviousFolder")])
-    sequence = {"AppSearch": 400, "RemoveRegistryValues": 2600, "WriteRegistryValues": 5000, "FindRelatedProducts": 25, "LaunchConditions": 100, "CostInitialize": 800,
+          [("PreviousFolder", 1, key, "Folder", 2 if arch == "x86" else 18),
+           ("PreviousShortcut", 1, key, "DesktopShortcut", 2 if arch == "x86" else 18)])
+    table("AppSearch", "Property Signature_", "s72 s72", "Property Signature_", [("INSTALLDIR", "PreviousFolder"), ("PREVDESKTOP", "PreviousShortcut")])
+    sequence = {"AppSearch": 400, "RestoreDesktop": 410, "RemoveRegistryValues": 2600, "WriteRegistryValues": 5000, "FindRelatedProducts": 25, "LaunchConditions": 100, "CostInitialize": 800,
                 "FileCost": 900, "CostFinalize": 1000, "MigrateFeatureStates": 1200,
                 "InstallValidate": 1400, "InstallInitialize": 1500, "RemoveExistingProducts": 1501,
                 "ProcessComponents": 1600, "UnpublishFeatures": 1800, "RemoveShortcuts": 3200,
                 "RemoveFiles": 3500, "InstallFiles": 4000, "CreateShortcuts": 4500,
                 "RegisterUser": 6000, "RegisterProduct": 6100, "PublishFeatures": 6300,
                 "PublishProduct": 6400, "InstallFinalize": 6600}
+    conditions = {
+        "AppSearch": "NOT INSTALLDIR",
+        "RestoreDesktop": "UILevel < 5 AND PREVDESKTOP AND NOT DESKTOPSHORTCUT",
+        "FindRelatedProducts": "NOT Installed",
+        "RemoveExistingProducts": "NOT Installed",
+    }
     table("InstallExecuteSequence", "Action Condition Sequence", "s72 S255 I2", "Action",
-          [(k, "NOT INSTALLDIR" if k=="AppSearch" else "NOT Installed" if k in ("FindRelatedProducts", "RemoveExistingProducts") else "", v)
+          [(k, conditions.get(k, ""), v)
            for k, v in sequence.items()])
     view = handle("DatabaseOpenViewW", db, "INSERT INTO \x60_Streams\x60 (\x60Name\x60, \x60Data\x60) VALUES ('payload.cab', ?)")
     record = MSI.MsiCreateRecord(1)

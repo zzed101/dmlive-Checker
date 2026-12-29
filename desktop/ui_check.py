@@ -56,41 +56,46 @@ with checker.core.staging(tempfile.gettempdir()) as tmp:
     app.store = root / ".storage"
     app.opts.update(root=str(root), concert=True, theme="Dark")
     app.theme()
-    for date, venue in [
-        ("2024-04-08", "Lanxess-Arena, Cologne, Germany"),
-        ("2024-04-05", "Lanxess-Arena, Cologne, Germany"),
-        ("2024-04-03", "Lanxess-Arena, Cologne, Germany"),
-        ("2024-03-26", "MVM Dome, Budapest, Hungary"),
-        ("2024-03-05", "Accor Arena, Paris, France"),
-        ("2024-02-24", "O2 Arena, Prague, Czech Republic"),
-        ("2024-02-17", "Barclays Arena, Hamburg, Germany"),
-        ("2024-02-13", "Mercedes-Benz Arena, Berlin, Germany"),
-        ("2024-02-08", "Ziggo Dome, Amsterdam, The Netherlands"),
-        ("2024-02-06", "Sportpaleis, Antwerp, Belgium")]:
-        for source, suffix in enumerate(["aud.DPA4061.0.flac1644", "matrix.0.flac2496"], 1):
-            name = f"dm{date}.{suffix}.zip"
-            app.records[name] = [f"{date} {venue}/Source {source}", "", "1"]
-            if len(app.records) % 3 == 0:
-                (root / name).write_bytes(b"fixture")
-            elif len(app.records) % 3 == 1:
-                (root / name[:-4]).mkdir()
+    # Public package fields from the indexed DM Live pages. Only local states are staged.
+    lines = Path(__file__).with_name("sample.tsv").read_text("utf8").splitlines()
+    for i, line in enumerate(lines):
+        name, title, page = line.split("\t")
+        app.records[name] = [title, "", page]
+        if i in (0, 5, 6, 12, 14, 17, 20):
+            (root / name).write_bytes(b"fixture")
+        if i in (2, 4, 6, 7, 9, 10, 14, 16, 19, 21):
+            (root / name[:-4]).mkdir()
+        if i in (3, 11):
+            app.queue.names.append(name)
     app.opts["unread"] = list(app.records)[:2]
-    app.queue.names.extend([n for i,n in enumerate(app.records) if i % 3 == 1][:2])
     app.queue.paused.update(app.queue.names)
     app.found = checker.core.scan(root, app.records)
     app.render()
     app.mode.set("ZIP")
-    assert len(app.table.get_children()) == 6
+    assert len(app.table.get_children()) == 7
     app.mode.set("All packages")
     app.query.set("Paris")
     assert len(app.table.get_children()) == 2
     app.query.set("")
+    app.table.selection_set(list(app.records)[5])
+    app.selected()
+    win.geometry("1280x690")
     snap(win, "recordings")
     app.show(1)
     snap(win, "downloads")
     app.show(0)
     app.filter_dialog()
+    app.opts["theme"] = "Light"
+    app.theme()
+    app.facets["Quality"].var.set("24 bit / 96 kHz")
+    app.apply_filters()
+    win.geometry("1280x510")
     snap(win, "filters")
+    app.clear.invoke()
+    app.opts["theme"] = "Dark"
+    app.theme()
+    win.geometry("1160x660")
+    win.update()
     facet = app.facets["Recording type"]
     facet.invoke()
     win.update()
@@ -99,7 +104,7 @@ with checker.core.staging(tempfile.gettempdir()) as tmp:
     menu.activate(facet.values.index("Matrix"))
     menu.event_generate("<Return>")
     win.update()
-    assert len(app.table.keys) == 10 and not win.grab_current(), (app.filters,errors)
+    assert len(app.table.keys) == 1 and not win.grab_current(), (app.filters,errors)
     app.clear.invoke()
     app.filter_dialog()
     win.update()
@@ -143,11 +148,11 @@ with checker.core.staging(tempfile.gettempdir()) as tmp:
     snap(win.grab_current(),"add")
     win.grab_current().destroy()
     app.order("Recording")
-    assert app.table.get_children()[0].startswith("dm2024-02-06")
+    assert app.table.get_children()[0].startswith("dm2024-03-05")
     app.order("Recording")
     app.filters = {"Recording type": "Matrix"}
     app.render()
-    assert len(app.table.get_children()) == 10
+    assert len(app.table.get_children()) == 1
     app.filters.clear()
     app.render()
     row = app.records[next(iter(app.records))]
@@ -212,13 +217,11 @@ with checker.core.staging(tempfile.gettempdir()) as tmp:
     with ZipFile(fake/"fixture.zip","w") as z:
         z.writestr("fixture/file.txt",b"fixture")
     app.opts.update(extract=True,delete=True)
-    from unittest.mock import patch
-    app.opts["root"] = str(app.store)
     app.show(0)
-    with patch("tkinter.filedialog.askdirectory", return_value=str(fake)):
-        button(win, "Find and extract ZIPs…").invoke()
-        wait()
-    assert app.root == app.store.resolve()
+    app.mode.set("Missing")
+    button(win, "Find and extract ZIPs…").invoke()
+    wait()
+    assert app.root == root
     review = win.grab_current()
     table = next(c for c in review.winfo_children() if isinstance(c, checker.Grid))
     win.update()
@@ -229,6 +232,7 @@ with checker.core.staging(tempfile.gettempdir()) as tmp:
     wait()
     assert not (fake/"fixture.zip").exists() and (fake/"fixture/file.txt").read_bytes()==b"fixture"
     review.destroy()
+    app.mode.set("All packages")
     app.opts["theme"] = "Light"
     app.theme()
     app.render()

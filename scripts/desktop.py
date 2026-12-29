@@ -30,6 +30,13 @@ def macos(stage):
     executable = app / "Contents/MacOS" / NAME
     subprocess.run(["lipo", executable, "-verify_arch", "arm64", "x86_64"], check=True)
     subprocess.run([executable, "--smoke"], check=True, timeout=40)
+    (resources / "Welcome.txt").write_text(
+        f"Install {NAME} {VERSION} in Applications.\n\n"
+        "If the app is open, quit it before continuing. Your recordings and settings stay in place.",
+        encoding="utf8")
+    (resources / "ReadMeAfterInstall.txt").write_text(
+        "Open dmlive Checker from Applications. On first launch, choose your recording folder, "
+        "then click Check now.", encoding="utf8")
     component = stage / "Checker.pkg"
     subprocess.run(["pkgbuild", "--component", app, "--install-location", "/Applications",
                     "--identifier", IDENTIFIER, "--version", VERSION, component], check=True)
@@ -39,6 +46,8 @@ def macos(stage):
     pos = xml.index(">", xml.index("<installer-gui-script")) + 1
     dist.write_text(xml[:pos] + f"""
     <title>{NAME} {VERSION}</title>
+    <welcome file="Welcome.txt"/>
+    <conclusion file="ReadMeAfterInstall.txt"/>
     <background file="Logo.png" alignment="bottomleft" scaling="none"/>
     <background-darkAqua file="Logo.png" alignment="bottomleft" scaling="none"/>
     """ + xml[pos:])
@@ -47,7 +56,8 @@ def macos(stage):
     subprocess.run(["pkgutil", "--payload-files", component], check=True, stdout=subprocess.DEVNULL)
     expanded = stage / "inspect"
     subprocess.run(["pkgutil", "--expand", pkg, expanded], check=True)
-    if not (expanded / "Resources/Logo.png").is_file() or not (expanded / "Checker.pkg").exists():
+    if not all((expanded / "Resources" / name).is_file()
+               for name in ("Logo.png", "Welcome.txt", "ReadMeAfterInstall.txt")) or not (expanded / "Checker.pkg").exists():
         raise ValueError("Missing Mac installer artwork or payload")
 
 
@@ -68,18 +78,21 @@ Priority: optional
 Maintainer: dmlive Checker <zzed101@users.noreply.github.com>
 Depends: python3 (>= 3.10), python3-tk, python3-pil, xdg-utils, ca-certificates
 Homepage: https://github.com/zzed101/dmlive-Checker
-Description: Manage recordings from the DM Live wiki
- Compare the wiki catalogue with a local collection, queue downloads
- and group sources into tour and concert folders.
+Description: Depeche Mode recording catalog and download manager
+ Compare local ZIPs and folders with the DM Live wiki. Find missing
+ sources, download recordings and organize them by tour and concert.
 """)
     write("usr/share/applications/dmlive-checker.desktop", f"""[Desktop Entry]
 Type=Application
 Name={NAME}
-Comment=Manage recordings from the DM Live wiki
+GenericName=Recording Manager
+Comment=Compare your Depeche Mode collection with the DM Live wiki
+Keywords=Depeche Mode;DM Live;concerts;recordings;
+TryExec=dmlive-checker
 Exec=dmlive-checker
 Icon=dmlive-checker
 Terminal=false
-Categories=AudioVideo;Audio;
+Categories=AudioVideo;Audio;Music;
 """)
     write("usr/bin/dmlive-checker", '#!/bin/sh\nexec /usr/bin/python3 -B /usr/share/dmlive-checker/checker.py "$@"\n').chmod(0o755)
     write("usr/share/icons/hicolor/scalable/apps/dmlive-checker.svg",
@@ -97,6 +110,8 @@ Categories=AudioVideo;Audio;
     data.mkdir()
     for path in FILES + ["desktop/checker.py", "desktop/library_core.py", "desktop/features.py", "desktop/reader.py", "desktop/widgets.py", "desktop/transfers.py", "desktop/preferences.py"]:
         shutil.copyfile(ROOT / path, data / Path(path).name)
+    if shutil.which("desktop-file-validate"):
+        subprocess.run(["desktop-file-validate", stage / "usr/share/applications/dmlive-checker.desktop"], check=True)
     stage.chmod(0o755)
     subprocess.run(["dpkg-deb", "--root-owner-group", "--build", stage, deb], check=True)
     subprocess.run(["dpkg-deb", "--info", deb], check=True)

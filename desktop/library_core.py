@@ -251,8 +251,7 @@ def staging(dir):
             shutil.rmtree(path)
 
 
-def find_zips(root, busy, collection=None):
-    collection = collection or root
+def find_zips(root, busy):
     items, skipped = [], []
     names = {name.casefold() for name in busy}
     def failed(exc):
@@ -269,7 +268,7 @@ def find_zips(root, busy, collection=None):
                 if target.exists() or target.is_symlink() or not path.is_file():
                     continue
                 meta = path.lstat()
-                if name.casefold() in names and path.is_relative_to(collection):
+                if name.casefold() in names:
                     skipped.append(f"{path.relative_to(root)} — Already in the download queue")
                 elif not meta.st_size:
                     skipped.append(f"{path.relative_to(root)} — Empty ZIP")

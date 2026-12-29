@@ -1,26 +1,25 @@
-### What's New
+## dmlive Checker 2.16.0
 
-**Recordings → Find and extract ZIPs…** now searches any folder you choose, including its subfolders. You can unpack archives on another drive without changing your recording folder or adding them to the download queue.
+### Collection-wide extraction
 
-Review the list, then choose **Extract selected** or **Extract all**. Each archive unpacks beside the ZIP. Existing output folders are skipped.
+Choose **Recordings → Find and extract ZIPs…** to review archives across your recording folder and all its subfolders. The scan starts immediately. Search filters, the selected rows and the Downloads history do not limit it.
 
-### Bug Fixes
-
-A queued download no longer hides a ZIP with the same name outside your collection.
+Use **Extract selected** for a batch or **Extract all** for every eligible ZIP. Existing output folders are skipped.
 
 > [!WARNING]
-> The search includes unrelated ZIPs. **Delete ZIP after extraction** applies to this batch. The app checks file sizes and CRC-32 values before removing an archive.
+> The scan includes ZIPs outside the wiki index. Check the list and the **Delete ZIP after extraction** setting before confirming. With deletion enabled, the app verifies the extracted files before removing each ZIP.
 
-### Breaking Changes
+### Installation and updates
 
-None. Your settings stay in place. The download history still offers **Extract saved ZIPs and keep originals**.
+Quit the running app first. On Windows, choose **Exit** from the tray icon. Download one installer from **Assets** below. Your recording folder and settings stay in place.
 
-### Upgrade
+- **Windows** — Most PCs use **Windows-x64.msi**. Choose **arm64** for Windows on ARM or **x86** for 32-bit Windows. Open the MSI, choose the installation folder and optional desktop shortcut, then click **Install**. The Start menu entry is always included.
+- **macOS** — Open the universal **.pkg** and follow Installer. Launch the app from Applications.
+- **Debian or Ubuntu** — Open the **.deb** in your software installer. Find **dmlive Checker** in the applications menu.
 
-Exit the app and download your installer from **Assets**. For Windows x64, run this from the download folder in PowerShell.
+Installers are unsigned. The source archives are for developers.
 
-```powershell
-msiexec.exe /i ".\dmlive-Checker-2.15.0-Windows-x64.msi"
-```
+### Other changes
 
-[Other platforms and architectures](https://github.com/zzed101/dmlive-Checker#first-scan) · Installers are unsigned.
+- The macOS and Linux clients recognize additional microphone labels in audience recording filenames.
+- The [user guide](https://github.com/zzed101/dmlive-Checker/blob/v2.16.0/DOCS.md) covers matching, download recovery, extraction, folder naming and offline reading.
