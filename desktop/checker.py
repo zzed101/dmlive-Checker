@@ -7,7 +7,7 @@ import sys
 import time
 import subprocess
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk
 import webbrowser
 from urllib.parse import unquote, urlsplit
 
@@ -55,7 +55,7 @@ class Checker:
         source = (core.BASE if core.BASE == core.DATA else core.BASE.parent / "assets") / "mark.png"
         self.logo = tk.PhotoImage(file=str(source)).zoom(2).subsample(3)
         win.iconphoto(True, self.logo)
-        place(ttk.Label(win, image=self.logo), 8, 3, 42, 42)
+        place(ttk.Label(win, image=self.logo, anchor="center", padding=0, borderwidth=0), 6, 1, 46, 46)
         self.tabs = [button(win, "", lambda i=i: self.show(i), 56+164*i, 1, 164, "tab", 47) for i in range(2)]
         self.check_btn = button(win, "Check now", self.check, -352, 10, 106)
         button(win, "Add link…", self.add_link, -236, 10, 106)
@@ -118,6 +118,8 @@ class Checker:
 
     def show(self, index):
         self.current = index
+        self.pages[1-index].place_forget()
+        place(self.pages[index], 0, 49, 0, -79)
         self.pages[index].lift()
         for i, tab in enumerate(self.tabs):
             tab.change(active=i == index)
@@ -155,12 +157,12 @@ class Checker:
         self.save()
         self.render()
 
-    def values(self, name):
+    def values(self, name, queue, unread):
         title = self.records[name][0]
         paths = self.found.get(name, [])
         types = {("ZIP" if p.name == name else "Folder") for p in paths}
-        status = " + ".join(sorted(types)) or ("In queue" if name in self.opts["queue"] else "Missing")
-        if name in self.opts["unread"]:
+        status = " + ".join(sorted(types)) or ("In queue" if name in queue else "Missing")
+        if name in unread:
             status = "New · " + status
         display = re.sub(r"^(\d{4}-\d\d-\d\d) (.+)/Source (\d+)", r"\1  ·  S\3  ·  \2", title)
         kind, media, codec, quality = features.properties(name)
@@ -174,10 +176,10 @@ class Checker:
         term, mode = self.query.get().strip().casefold(), self.mode.get()
         rows = []
         facets = {col:set() for col in self.facets}
-        queue = set(self.opts["queue"])
+        queue, unread = set(self.opts["queue"]), set(self.opts["unread"])
         for name in self.records:
-            row = self.values(name)
-            match = {"All packages":True, "On disk":name in self.found, "New releases":name in self.opts["unread"],
+            row = self.values(name, queue, unread)
+            match = {"All packages":True, "On disk":name in self.found, "New releases":name in unread,
                      "In queue":name in queue, "Missing":name not in self.found and name not in queue,
                      "ZIP":"ZIP" in row["Status"], "Folder":"Folder" in row["Status"]}
             if not match.get(mode, True) or term not in " ".join(row.values()).casefold():
@@ -197,7 +199,11 @@ class Checker:
                 combo.var.set(self.filters.get(k, any_value))
         col, reverse = self.sort
         if col:
-            rows.sort(key=lambda row: row[col].casefold(), reverse=reverse)
+            if col in ("Zipped size", "Unzipped size"):
+                sizes = self.sizes if col == "Unzipped size" else self.opts.get("zip_bytes", {})
+                rows.sort(key=lambda row: sizes.get(row["ZIP package"]) or -1, reverse=reverse)
+            else:
+                rows.sort(key=lambda row: row[col].casefold(), reverse=reverse)
         else:
             rows.sort(key=lambda r: (r["Status"].startswith("New"), r["Recording"][:10]), reverse=True)
         self.table.set_rows({row["ZIP package"]:row for row in rows},
@@ -322,6 +328,9 @@ class Checker:
         snapshot.update(self.opts.get("manual", {}))
         def done(result):
             records, found = result
+            for name in set(self.opts["queue"]) | set(self.opts.get("manual", {})):
+                if name in self.records:
+                    records.setdefault(name, self.records[name])
             added = set(records)-set(self.records) if self.records else set()
             missing = (set(self.found)-set(found)) & set(records)
             self.opts["unread"] = sorted((set(self.opts["unread"]) | added) & set(records))
@@ -417,6 +426,9 @@ class Checker:
         label(w, "A source page lets you choose which packages to queue.", 18, 70, 514, "muted")
 
         def submit():
+            if self.busy:
+                self.info("Please wait for the current operation to finish.")
+                return
             value = link.get().strip()
             try:
                 name = core.filename(value)
@@ -479,4 +491,6 @@ class Checker:
 if __name__ == "__main__":
     root = tk.Tk()
     Checker(root, "--smoke" in sys.argv)
+    if "--minimized" in sys.argv and STATE.exists():
+        root.iconify()
     root.mainloop()

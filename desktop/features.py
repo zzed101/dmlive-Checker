@@ -3,8 +3,6 @@ import re
 from functools import lru_cache
 
 DEFAULT = "%date% %show%"
-COLUMNS = {"Status": 118, "Recording": 404, "Tour": 239, "ZIP package": 355,
-           "Recording type": 136, "File format": 103, "Codec": 92, "Quality": 150}
 
 
 def folder(pattern, concert):
@@ -109,6 +107,7 @@ def band(n):
     return "5 GB or more"
 
 
+@lru_cache(maxsize=8192)
 def medium(name):
     tokens = re.split("[._ -]", name.casefold())
     for tag in ("Cassette", "DAT", "MiniDV", "MiniDisc", "Tape", "VHS", "Betacam", "Hi8"):

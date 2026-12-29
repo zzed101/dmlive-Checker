@@ -91,14 +91,42 @@ with checker.core.staging(tempfile.gettempdir()) as tmp:
     app.show(0)
     app.filter_dialog()
     snap(win, "filters")
+    facet = app.facets["Recording type"]
+    facet.invoke()
+    win.update()
+    popup = win.grab_current()
+    menu = next(c for c in popup.winfo_children() if isinstance(c, tk.Listbox))
+    menu.activate(facet.values.index("Matrix"))
+    menu.event_generate("<Return>")
+    win.update()
+    assert len(app.table.keys) == 10 and not win.grab_current(), (app.filters,errors)
+    app.clear.invoke()
     app.filter_dialog()
+    win.update()
+    grid = app.table
+    from types import SimpleNamespace
+    grid.press(SimpleNamespace(x=grid.spans[-1][2]-1,y=5))
+    grid.motion(SimpleNamespace(x=grid.spans[-1][2]-41,y=5))
+    grid.release(SimpleNamespace(x=grid.spans[-1][2]-41,y=5))
+    assert grid.manual["ZIP package"] == grid.spans[-1][2]-grid.spans[-1][1]-40
+    grid.toggle("ZIP package")
+    assert "ZIP package" not in grid.columns
+    grid.toggle(None)
+    win.update()
     app.settings()
     settings = win.grab_current()
     snap(settings, "settings")
+    delete = button(settings, "Delete ZIP after extraction")
+    assert not delete.enabled
+    button(settings, "Extract downloads").invoke()
+    assert delete.enabled
+    delete.invoke()
+    button(settings, "Extract downloads").invoke()
+    assert not delete.enabled and not delete.var.get()
     for caption, name in [("About","about"),("Storage","storage")]:
         button(settings, caption).invoke()
         snap(settings, name)
-        button(next(p for p in settings.winfo_children() if p.winfo_children() and any(
+        button(next(p for p in settings.winfo_children() if p.winfo_ismapped() and p.winfo_children() and any(
             isinstance(child,Button) and child.caption=="Back" for child in p.winfo_children())), "Back").invoke()
     for caption, name in [("Manage tour folders…","tours"),("Folder naming…","naming")]:
         button(settings,caption).invoke()
@@ -122,13 +150,38 @@ with checker.core.staging(tempfile.gettempdir()) as tmp:
     app.filters.clear()
     app.render()
     row = app.records[next(iter(app.records))]
-    body = "## Recording details\n\nSample article for the offline viewer test."
+    body = ("## Recording details\n\nAudience recording · Source 1\n\n"
+            "## Lineage\n\nDPA 4061 microphones → digital recorder → FLAC (16 bit, 44.1 kHz)\n\n"
+            "## Notes\n\nSample article and image used to test the offline Reader.")
     logo = (checker.core.BASE.parent / "assets/mark.png").read_bytes()
     checker.reader.show(app, (row, False, body, [("https://dmlive.wiki/test.png", logo)]))
     win.update()
     article = win.grab_current()
     body_widget = next(x for x in article.winfo_children() if isinstance(x, tk.Text))
-    assert body_widget.window_names(), "Missing inline image"
+    gallery = next(x for x in article.winfo_children() if isinstance(x, checker.reader.Gallery))
+    assert gallery.find_withtag("photo"), errors
+    snap(article, "reader")
+    gallery.event_generate("<ButtonPress-1>", x=60, y=40)
+    gallery.event_generate("<ButtonRelease-1>", x=60, y=40)
+    win.update()
+    assert not body_widget.winfo_ismapped()
+    initial = gallery.view.width()
+    gallery.event_generate("<MouseWheel>", delta=120, x=300, y=220)
+    assert gallery.view.width()>initial
+    x = gallery.x
+    gallery.event_generate("<ButtonPress-1>", x=60, y=40)
+    gallery.event_generate("<B1-Motion>", x=100, y=40)
+    gallery.event_generate("<ButtonRelease-1>", x=100, y=40)
+    assert gallery.x == x+40 and not body_widget.winfo_ismapped()
+    from unittest.mock import patch
+    with patch.object(checker.reader, "fetch", return_value=(row, True, "Concert notes", [])):
+        button(article, "Concert").invoke()
+        wait()
+        win.update()
+        assert "Concert notes" in body_widget.get("1.0", "end") and not gallery.winfo_ismapped()
+        button(article, "Recording").invoke()
+        win.update()
+        assert gallery.winfo_ismapped()
     article.destroy()
     plan = checker.core.preview(root, app.records, app.opts)
     w, table = app.preview(plan)

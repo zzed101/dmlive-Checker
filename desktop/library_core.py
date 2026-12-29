@@ -341,7 +341,7 @@ def transfer(url, path, connections, progress):
         with request(url, Range="bytes=0-0") as probe:
             match = re.fullmatch(r"bytes 0-0/(\d+)", probe.headers.get("Content-Range", ""))
             tag = probe.headers.get("ETag", "")
-            safe = probe.status == 206 and match and re.fullmatch('"[^"]+"', tag) and probe.read(2).__len__() == 1
+            safe = probe.status == 206 and match and re.fullmatch('"[^"]+"', tag) and len(probe.read(2)) == 1
     except HTTPError as exc:
         if exc.code not in (400, 416):
             raise

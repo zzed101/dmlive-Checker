@@ -2,6 +2,9 @@
 from pathlib import Path
 import json
 import platform
+import os
+import sys
+import plistlib
 import sqlite3
 import tkinter as tk
 from tkinter import ttk, filedialog
@@ -15,11 +18,53 @@ EXAMPLES = ["1988-06-18 Rose Bowl, Pasadena, CA, USA",
             "1980-10-30 Bridge House, London, England, UK"]
 
 
+def login_file():
+    if MAC:
+        return Path.home() / "Library/LaunchAgents/com.github.zzed101.dmliveChecker.plist"
+    config = os.getenv("XDG_CONFIG_HOME") or Path.home()/".config"
+    return Path(config) / "autostart/dmlive-checker.desktop"
+
+
+def login_config():
+    command = [sys.executable]
+    if not getattr(sys, "frozen", False):
+        command.append(str(Path(__file__).resolve().with_name("checker.py")))
+    command.append("--minimized")
+    if MAC:
+        return plistlib.dumps(dict(Label="com.github.zzed101.dmliveChecker",
+                                  ProgramArguments=command, RunAtLoad=True))
+    def quoted(arg):
+        if any(c in arg for c in '\n\r'):
+            raise ValueError("Invalid application path")
+        arg = arg.replace("%","%%")
+        for char in ('\\','"', '`', '$'):
+            arg = arg.replace(char, '\\'+char)
+        return '"'+arg.replace('\\','\\\\')+'"'
+    line = " ".join(map(quoted,command))
+    return ("[Desktop Entry]\nType=Application\nName=dmlive Checker\n"
+            "Icon=dmlive-checker\nTerminal=false\nExec="+line+"\n").encode()
+
+
+def set_login(path, enabled):
+    if enabled:
+        data = login_config()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as file:
+            file.write(data)
+    elif not path.is_symlink() and path.read_bytes() == login_config():
+        path.unlink()
+    else:
+        raise ValueError("This login entry was modified outside dmlive Checker. Manage it in system settings.")
+
+
 def settings(app):
     if app.busy:
         app.info("Wait for the current operation to finish.")
         return
     w = app.dialog("Settings")
+    login = login_file()
+    initial_login = login.is_file()
+    startup = tk.BooleanVar(value=initial_login)
     page, about, storage = [place(ttk.Frame(w), 0, 0, 0, 0) for _ in range(3)]
     opts = app.opts
     routes = dict(opts["routes"])
@@ -53,6 +98,8 @@ def settings(app):
             if values["tour"] and not routes:
                 raise ValueError("Assign a tour folder first, or turn off automatic moves.")
             Path(values["root"]).mkdir(parents=True, exist_ok=True)
+            if initial_login != startup.get():
+                set_login(login, startup.get())
         except (ValueError, OSError) as exc:
             app.info(str(exc))
             return
@@ -120,22 +167,30 @@ def settings(app):
     label(page, "Check every", 18, 254, 88, "muted")
     spinner(page, minutes, 108, 254, 70, 5, 1440)
     label(page, "minutes", 184, 254, 114, "muted")
-    check(page, "Notify me about new releases", flags["notify_new"], 20, 283, 450)
-    check(page, "Notify me when a recording is missing", flags["notify_missing"], 20, 309, 450)
-    rule(page, 344)
-    label(page, "Downloads", 18, 352, 240, "bold")
-    check(page, "Extract downloads", flags["extract"], 20, 377, 180, sync)
-    delete = check(page, "Delete ZIP after extraction", flags["delete"], 212, 377, 254)
+    check(page, "Start minimized when I sign in", startup, 20, 283, 450)
+    check(page, "Notify me about new releases", flags["notify_new"], 20, 309, 450)
+    check(page, "Notify me when a recording is missing", flags["notify_missing"], 20, 335, 450)
+    rule(page, 370)
+    label(page, "Downloads", 18, 378, 240, "bold")
+    check(page, "Extract downloads", flags["extract"], 20, 403, 180, sync)
+    delete = check(page, "Delete ZIP after extraction", flags["delete"], 212, 403, 254)
     sync()
-    label(page, "ZIPs are deleted only after all extracted files pass verification.", 18, 403, 456, "muted")
-    rule(page, 434)
-    label(page, "Theme", 18, 445, 105, "bold")
-    Combo(page, mode, ["System","Light","Dark"], lambda: app.theme(mode.get()), 133, 445, 165)
-    w.geometry("496x532")
-    for i,(title,fn) in enumerate([("About",about.lift),("Storage",lambda: (refresh(),storage.lift())),
+    label(page, "ZIPs are deleted only after all extracted files pass verification.", 18, 429, 456, "muted")
+    rule(page, 460)
+    label(page, "Theme", 18, 471, 105, "bold")
+    Combo(page, mode, ["System","Light","Dark"], lambda: app.theme(mode.get()), 133, 471, 165)
+    def show(target):
+        for frame in (page,about,storage):
+            if frame != target:
+                frame.place_forget()
+        place(target, 0, 0, 0, 0)
+        target.lift()
+        if target == storage:
+            refresh()
+    for i,(title,fn) in enumerate([("About",lambda:show(about)),("Storage",lambda:show(storage)),
                                    ("Save",save),("Cancel",cancel)]):
         button(page, title, fn, 20+116*i, -40, 108, "primary" if i == 2 else "normal")
-    place(ttk.Label(about,image=app.logo), 22, 24, 42, 42)
+    place(ttk.Label(about, image=app.logo, anchor="center", padding=0, borderwidth=0), 20, 22, 46, 46)
     label(about,"dmlive Checker",78,21,380,"bold")
     label(about,f"Version {core.VERSION}   ·   {('macOS' if MAC else 'Linux')} {platform.machine()}",78,44,380,"muted")
     rule(about,89)
@@ -154,8 +209,8 @@ def settings(app):
     button(about,"Check for updates",lambda:app.update(True),20,431,224)
     refresh = storage_page(app, storage)
     for sub in (about, storage):
-        button(sub, "Back", page.lift, 20, -40, 108)
-    page.lift()
+        button(sub, "Back", lambda:show(page), 20, -40, 108)
+    show(page)
     return w
 
 
@@ -378,8 +433,8 @@ def review(app, result, options):
     def refresh(message=""):
         rows = {}
         for i,reason in enumerate(skipped):
-            name, sep, why = reason.partition(" — ")
-            rows[f"s{i}"] = {"Type":"Skipped", "Recording":name, "Destination / reason":why if sep else "Duplicate or destination in use"}
+            name, sep, why = reason.rpartition(" — ")
+            rows[f"s{i}"] = {"Type":"Skipped", "Recording":name if sep else reason, "Destination / reason":why if sep else "Duplicate or destination in use"}
         for i,(name,src,dst,_) in enumerate(moves):
             kind = "Folder" if src.is_dir() else "ZIP"
             if src.name not in (name,name[:-4]):

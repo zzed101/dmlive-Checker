@@ -47,7 +47,7 @@ class Style:
                     selectbackground=self.select, selectforeground=self.ink, insertcolor=self.ink)
         for tag in ("ink", "blue", "muted", "green", "amber"):
             s.configure(tag+".TLabel", foreground=getattr(self, tag))
-        s.configure("bold.TLabel", font=self.bold)
+        s.configure("bold.TLabel", font=self.bold, foreground=self.ink)
         s.configure("Rule.TFrame", background=self.line)
         s.configure("TEntry", padding=3, borderwidth=1)
         s.map("TEntry", bordercolor=[("focus", self.blue)])
@@ -94,6 +94,8 @@ def place(widget, x, y, width, height=28):
 
 def label(parent, text, x, y, width, kind="ink", height=22, anchor="w"):
     opts = {"textvariable": text} if isinstance(text, tk.Variable) else {"text": text}
+    if kind == "bold":
+        opts["font"] = parent._root().skin.bold
     return place(ttk.Label(parent, style=kind+".TLabel", anchor=anchor, **opts), x, y, width, height)
 
 
@@ -269,6 +271,8 @@ def popup(owner, items, x, y, width=0, current=0):
                      highlightthickness=0, font=p.regular, activestyle="none", exportselection=False,
                      selectbackground=p.select, selectforeground=p.ink, selectborderwidth=2)
     for i, (s, action) in enumerate(items):
+        if not s:
+            s = "─" * max(1, (width-18)//max(1,p.regular.measure("─")))
         box.insert("end", " "+s)
         if not action:
             box.itemconfigure(i, foreground=p.disabled)
@@ -464,6 +468,8 @@ class Grid(ttk.Frame):
         self.placeholder = placeholder
         self.selected.intersection_update(rows)
         self.anchor = min(max(0, len(rows)-1), self.anchor)
+        if self.selected and getattr(self,"focus_index",0) >= len(rows):
+            self.focus_index = self.keys.index(self.selection()[0])
         self.invalidate()
         if self.changed:
             self.changed()
@@ -535,6 +541,7 @@ class Grid(ttk.Frame):
     def press(self, e):
         self.canvas.focus_set()
         if e.y >= self.header:
+            self.drag = None
             self.choose(self.start + (e.y-self.header)//self.row, e.state)
             return
         edge = self.hit(e.x, True)
