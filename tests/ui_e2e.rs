@@ -709,7 +709,10 @@ fn ui_queue_enqueue_failure_removal_and_add_link() {
     send_cmd(h.hwnd, ID_BTN_DOWNLOAD, 0);
     assert!(wait_until(4000, || title_of(dl_tab) == "Downloads  2"), "dl tab={:?}", title_of(dl_tab));
     let jobs = need_child(h.hwnd, ID_JOBS);
-    assert!(wait_until(8000, || lv_count(jobs) == 2 && lv_text(h.pid, jobs, 1, 1) == "Error"), "job row={:?}", if lv_count(jobs) > 1 { lv_text(h.pid, jobs, 1, 1) } else { String::new() });
+    // Four retries wait 2 + 4 + 8 + 16 seconds, plus the failed proxy connections.
+    const FAILURE_TIMEOUT_MS: u64 = 55_000;
+    assert!(wait_until(8000, || lv_count(jobs) == 2 && lv_text(h.pid, jobs, 1, 1) == "Retrying"));
+    assert!(wait_until(FAILURE_TIMEOUT_MS, || lv_count(jobs) == 2 && lv_text(h.pid, jobs, 1, 1) == "Error"), "job row={:?}", if lv_count(jobs) > 1 { lv_text(h.pid, jobs, 1, 1) } else { String::new() });
     assert_eq!(lv_text(h.pid, jobs, 0, 0), "rec-e.zip");
     assert_eq!(lv_text(h.pid, jobs, 0, 1), "Paused");
     assert_eq!(lv_text(h.pid, jobs, 1, 0), "rec-c.zip");
@@ -779,7 +782,7 @@ fn ui_queue_enqueue_failure_removal_and_add_link() {
     assert_eq!(st.jobs[1].name, "rec-f.zip");
     assert_eq!(st.jobs[1].url, "https://media.dmlive.wiki/downloads/rec-f.zip");
     assert_eq!(st.jobs[1].root, h.coll.to_string_lossy());
-    let logged = wait_until(8000, || {
+    let logged = wait_until(FAILURE_TIMEOUT_MS, || {
         h.state().jobs.iter().any(|j| j.name == "rec-f.zip" && j.status == Phase::Error)
             && h.diag_log().contains("Download failed: rec-f.zip")
             && h.diag_log().contains("GET https://media.dmlive.wiki/downloads/rec-f.zip")
