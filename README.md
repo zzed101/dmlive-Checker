@@ -1,12 +1,37 @@
-# dmlive Checker
+<div align="center">
 
-Compare your collection with the [DM Live wiki](https://dmlive.wiki/), find missing sources and download the recordings you choose. Keep different sources of a show together without renaming the original packages.
+<a href="#readme"><img src="assets/dm-live-logo-check.svg" width="146" height="146" alt="dm/live"></a>
 
-**[Download the latest release](https://github.com/zzed101/dmlive-Checker/releases/latest)** · [Windows guide](Readme.txt) · [Build from source](BUILD.md) · [Report a problem](https://github.com/zzed101/dmlive-Checker/issues)
+<h1>dmlive Checker</h1>
+
+[![Latest release](https://img.shields.io/github/v/release/zzed101/dmlive-Checker?label=Latest&color=369653&style=for-the-badge)](https://github.com/zzed101/dmlive-Checker/releases/latest)
+[![Installer builds](https://img.shields.io/github/actions/workflow/status/zzed101/dmlive-Checker/installers.yml?branch=main&label=Installers&style=for-the-badge)](https://github.com/zzed101/dmlive-Checker/actions/workflows/installers.yml)
+[![Downloads](https://img.shields.io/github/downloads/zzed101/dmlive-Checker/total?color=8654bd&style=for-the-badge)](https://github.com/zzed101/dmlive-Checker/releases)
+[![DM Live wiki](https://img.shields.io/badge/DM_Live-Wiki-8654bd?style=for-the-badge)](https://dmlive.wiki/)
+
+**[Download the latest release](https://github.com/zzed101/dmlive-Checker/releases/latest)** · [Installation](#install) · [Windows guide](Readme.txt) · [Report a problem](https://github.com/zzed101/dmlive-Checker/issues)
+
+</div>
+
+**dmlive Checker** compares your local collection with the [DM Live wiki](https://dmlive.wiki/). Find missing recordings, download individual sources and group them by tour and concert. On Windows, you can also read concert notes and browse photos offline.
+
+## Table of contents
+
+- [Installation](#install)
+  - [Platform differences](#platform-differences)
+  - [First check](#first-check)
+- [Find a recording](#find-a-recording)
+- [Download and extract](#download-and-extract)
+- [Organize by tour and concert](#organize-by-tour-and-concert)
+  - [Move existing recordings](#move-existing-recordings)
+- [Offline Reader for Windows](#offline-reader-for-windows)
+- [Software updates](#software-updates)
+- [Privacy and credits](#privacy-and-credits)
+- [Build from source](BUILD.md)
 
 ## Install
 
-Open **Assets** on the release page and choose one installer. The source archives are for developers.
+Choose an installer under **[Assets](https://github.com/zzed101/dmlive-Checker/releases/latest)** on the latest release page. Most Windows PCs use **Windows-x64.msi**.
 
 | System | File to choose | Installation |
 | --- | --- | --- |
@@ -18,13 +43,13 @@ Open **Assets** on the release page and choose one installer. The source archive
 
 These installers are unsigned. Windows or macOS may display a publisher warning or block installation. The release includes `SHA256SUMS.txt` for checking file integrity. To upgrade from a portable Windows copy, **Exit** from the tray first. After installation, save Settings once to refresh the sign-in path.
 
-### Which features are available?
+### Platform differences
 
 **Windows** has the full native application, including the offline Reader, advanced filters, customizable columns, resumable downloads, automatic tour folder detection, folder naming patterns and tray notifications.
 
 **macOS and Linux** have a smaller desktop edition. It checks the wiki at launch and hourly, searches and filters the collection, downloads selected packages in sequence, verifies extractions and organizes files by tour and concert. Assign tours manually in Settings. It opens pages in your browser and uses a separate settings file. The Windows-only features above are not included.
 
-## First check
+### First check
 
 1. Choose the top folder of your collection. The scan includes its subfolders. An empty folder works too.
 2. On Windows, choose **Save & scan**. The first check also caches articles and illustrations for offline reading. This can take time and use substantial bandwidth. Click the status line to see progress.
@@ -33,7 +58,7 @@ These installers are unsigned. Windows or macOS may display a publisher warning 
 
 The checker recognizes a ZIP by its original filename. For an extracted copy, keep the same name without `.zip` on the containing folder. **ZIP** and **Folder** can both match a recording. A match tells you a copy exists. It does not verify the audio or video inside.
 
-## Find a particular recording
+## Find a recording
 
 On Windows, try **Missing → Filters → Audience** and select a tour. Type a city in the search bar. The choices adapt to the results. Collapsing the filter panel keeps the selection active.
 
@@ -57,21 +82,25 @@ Open **Settings → Manage tour folders…** on Windows. Review the suggested ma
 
 On Windows, **Folder naming…** previews your own pattern. Try `[%date%] %CITY%{, %state%} - %venue%` for a bracketed date and uppercase city. Braces omit a segment when its field is empty.
 
-**Already have recordings?** Pause downloads, then choose **Settings → Review moves…** on Windows or **Review moves…** in the desktop edition. Compare the current and proposed paths. Only **Move all…** followed by confirmation changes files. The app skips duplicates and does not replace existing items. Confirmed moves take effect immediately, even if you later cancel Settings. Empty parent folders stay in place.
+### Move existing recordings
 
-## Read the wiki offline on Windows
+Pause downloads, then choose **Settings → Review moves…** on Windows or **Review moves…** in the desktop edition. Compare the current and proposed paths. Only **Move all…** followed by confirmation changes files. The app skips duplicates and does not replace existing items. Confirmed moves take effect immediately, even if you later cancel Settings. Empty parent folders stay in place.
+
+## Offline Reader for Windows
 
 Right-click a recording and choose **Read recording info** for that source or **Read concert info** for its parent show. Switch between pages, browse the gallery, zoom with the wheel and drag to pan. Save a picture, export all images or save the article as Markdown. Open the original page for embedded media and full credits.
 
 The Reader stores pages and shared images locally and checks for revisions. Click the status line for pending pages and failures. **Settings → Storage** shows disk usage and lets you compact the database. Closing the main window keeps the app in the tray. Choose **Exit** from the tray menu before backing up `%LOCALAPPDATA%\dmlive Checker`.
 
-## Software updates and privacy
+## Software updates
 
 Open **Settings → About → Check for updates** on Windows or **About** on macOS and Linux. Automatic software checks use GitHub’s latest stable release at startup and daily. Turn them off in About on Windows or Settings on the desktop edition.
 
 - **Update** downloads the Windows MSI for your architecture, checks it against the release checksum and asks before closing the app. On macOS and Linux it opens the release for manual installation.
 - **Skip this version** suppresses automatic reminders for that release. A manual check still finds it.
 - **Later** defers the prompt until the next check.
+
+## Privacy and credits
 
 The collection comparison runs locally. Network requests go to the wiki, selected download hosts and GitHub for software updates. Settings and logs can contain local paths and URLs. Remove private details before sharing a report.
 
