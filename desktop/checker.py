@@ -39,6 +39,7 @@ class Checker:
             self.records = data["records"]
         self.opts.setdefault("theme", "System")
         self.opts.setdefault("queue", [])
+        self.opts.setdefault("job_options", {})
         self.opts.setdefault("unread", [])
         self.theme()
         self.logo = tk.PhotoImage(file=str((core.BASE if core.BASE == core.DATA else core.BASE.parent / "assets") / "mark.png")).subsample(2)
@@ -93,6 +94,7 @@ class Checker:
         for key in ["<Button-3>", "<Control-Button-1>", "<Button-2>"] if sys.platform == "darwin" else ["<Button-3>"]:
             self.table.bind(key, self.menu)
         self.paused = threading.Event()
+        self.stop = threading.Event()
         if self.opts["queue"]:
             self.paused.set()
         self.active = None
@@ -233,6 +235,9 @@ class Checker:
         return "break"
 
     def add_link(self):
+        if self.busy:
+            messagebox.showinfo(APP, "Wait for the current operation to finish.")
+            return
         link = simpledialog.askstring("Add link", "Direct DM Live ZIP URL", parent=self.win)
         if link:
             try:
@@ -312,8 +317,6 @@ class Checker:
         if not self.busy:
             self.status.set(f"{len(rows)} recordings shown")
 
-
-
     @property
     def root(self):
         return Path(self.opts["root"]).resolve()
@@ -328,7 +331,13 @@ class Checker:
 
     def close(self):
         if self.busy:
-            messagebox.showinfo(APP, "Wait for the current operation to finish.")
+            if self.active and messagebox.askyesno(APP, "Stop the transfer and exit? This file will restart when you resume the queue."):
+                self.stop.set()
+                self.paused.clear()
+                self.exiting = True
+                self.status.set("Waiting for the transfer to stop…")
+            elif not self.active:
+                messagebox.showinfo(APP, "Wait for the current operation to finish.")
             return
         if self.records and self.persist:
             self.opts["widths"] = {c: self.table.column(c, "width") for c in features.COLUMNS}
@@ -369,6 +378,11 @@ class Checker:
         self.run("Scanning…", lambda: core.scan(self.root, self.records), done)
 
     def check(self):
+        if self.busy:
+            messagebox.showinfo(APP, "Wait for the current operation to finish.")
+            return
+        snapshot = {name: self.records[name] for name in self.opts["queue"] if name in self.records}
+        snapshot.update(self.opts.get("manual", {}))
         def done(result):
             records, self.found = result
             if self.records:
@@ -380,10 +394,7 @@ class Checker:
 
         def fetch():
             records = core.catalogue()
-            for name in self.opts["queue"]:
-                if name in self.records:
-                    records.setdefault(name, self.records[name])
-            for name, row in self.opts.get("manual", {}).items():
+            for name, row in snapshot.items():
                 records.setdefault(name, row)
             return records, core.scan(self.root, records)
         self.run("Checking DM Live…", fetch, done)
@@ -430,19 +441,27 @@ class Checker:
         for name in self.table.selection():
             if name not in queue and name not in self.found:
                 queue.append(name)
+                self.opts["job_options"][name] = {k: self.opts.get(k) for k in
+                    ("extract", "delete", "tour", "concert", "routes", "pattern")}
         if not queue:
             messagebox.showinfo(APP, "Select a missing recording first.")
             return
         self.save()
+        if self.busy and not self.active:
+            self.paused.set()
         self.render_jobs()
         self.show(1)
-        if not self.busy:
+        if not self.busy and not self.paused.is_set():
             self.resume()
 
     def remove_jobs(self):
         for name in self.jobs.selection():
-            if name != self.active:
+            if name == self.active:
+                self.stop.set()
+                self.paused.clear()
+            else:
                 self.opts["queue"].remove(name)
+                self.opts["job_options"].pop(name, None)
         self.save()
         self.render_jobs()
 
@@ -450,6 +469,7 @@ class Checker:
         self.paused.clear()
         if self.busy or not self.opts["queue"]:
             return
+        self.stop.clear()
         name = self.active = self.opts["queue"][0]
         self.error = self.progress = ""
         self.render_jobs()
@@ -458,11 +478,14 @@ class Checker:
             self.progress = f"{size / 1048576:.1f} MB" + (f"   ·   {size/total:.0%}" if total else "")
             while self.paused.is_set():
                 time.sleep(0.1)
+            if self.stop.is_set():
+                raise InterruptedError("Stopped")
 
         def work():
             try:
                 if name not in core.scan(self.root, self.records):
-                    core.download(self.root, name, self.records[name], self.opts, progress)
+                    options = self.opts["job_options"].get(name, self.opts)
+                    core.download(self.root, name, self.records[name], options, progress)
                 return core.scan(self.root, self.records), ""
             except Exception as exc:
                 return None, str(exc)
@@ -470,12 +493,21 @@ class Checker:
         def finish(result):
             found, self.error = result
             self.active = None
-            if self.error:
+            if getattr(self, "exiting", False):
+                self.close()
+                return
+            if self.stop.is_set() and self.error == "Stopped":
+                self.opts["queue"].remove(name)
+                self.opts["job_options"].pop(name, None)
+                self.error = ""
+                self.save()
+            elif self.error:
                 self.paused.set()
                 messagebox.showerror("Download paused", self.error)
             else:
                 self.found = found
                 self.opts["queue"].remove(name)
+                self.opts["job_options"].pop(name, None)
                 self.save()
             self.render()
             if not self.paused.is_set():
@@ -584,8 +616,6 @@ class Checker:
     def read_by_row(self, row, concert, refresh=False):
         self.run("Opening article…", lambda: reader.fetch(STORE, row, concert, refresh),
                  lambda article: reader.show(self, article))
-
-
 
     def settings(self):
         if self.busy:

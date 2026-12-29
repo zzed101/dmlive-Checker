@@ -44,7 +44,11 @@ def macos(stage):
     """ + xml[pos:])
     subprocess.run(["productbuild", "--distribution", dist, "--resources", resources,
                     "--package-path", stage, pkg], check=True)
-    subprocess.run(["pkgutil", "--payload-files", pkg], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["pkgutil", "--payload-files", component], check=True, stdout=subprocess.DEVNULL)
+    expanded = stage / "inspect"
+    subprocess.run(["pkgutil", "--expand", pkg, expanded], check=True)
+    if not (expanded / "Resources/Logo.png").is_file() or not (expanded / "Checker.pkg").exists():
+        raise ValueError("Missing Mac installer artwork or payload")
 
 
 def debian(stage):

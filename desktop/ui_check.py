@@ -95,6 +95,23 @@ with checker.core.staging(tempfile.gettempdir()) as tmp:
     settings = win.grab_current()
     snap(settings, "settings")
     settings.destroy()
+    app.order("Recording")
+    assert app.table.get_children()[0].startswith("dm2024-02-06")
+    app.order("Recording")
+    app.filters = {"Recording type": "Matrix"}
+    app.render()
+    assert len(app.table.get_children()) == 10
+    app.filters.clear()
+    app.render()
+    row = app.records[next(iter(app.records))]
+    body = "## Recording details\n\nSample article for the offline viewer test."
+    logo = (checker.core.BASE.parent / "assets/mark.png").read_bytes()
+    checker.reader.show(app, (row, False, body, [("https://dmlive.wiki/test.png", logo)]))
+    win.update()
+    article = win.grab_current()
+    body_widget = next(x for x in article.winfo_children() if isinstance(x, tk.Text))
+    assert body_widget.window_names(), "Missing inline image"
+    article.destroy()
     plan = checker.core.preview(root, app.records, app.opts)
     w, table = app.preview(plan)
     table.selection_set(("0", "2"))
