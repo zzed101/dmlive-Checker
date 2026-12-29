@@ -68,6 +68,8 @@ pub const ID_BTN_RESUME: u32 = 311;
 pub const ID_BTN_REMOVE: u32 = 312;
 pub const ID_BTN_OPENJOB: u32 = 313;
 pub const ID_BTN_CLEAR: u32 = 314;
+pub const ID_FIND_ZIPS: u32 = 315;
+pub const ID_LIMIT_HINT: u32 = 316;
 
 pub const ID_STATUS: u32 = 401;
 

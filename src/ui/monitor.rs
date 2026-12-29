@@ -187,7 +187,7 @@ impl App {
             .jobs
             .iter()
             .enumerate()
-            .filter(|(_, j)| j.status == Phase::Paused)
+            .filter(|(_, j)| matches!(j.status, Phase::Paused | Phase::Error))
             .map(|(i, _)| i)
             .collect();
         self.resume_where(paused);
@@ -406,6 +406,14 @@ impl App {
             ctl::button_label(self.dl_tab, &format!("Downloads  {queued_now}"));
             if !self.showing_jobs || !self.visible() {
                 return;
+            }
+            if !tick {
+                let s = &self.state.settings;
+                let total = s.connections * s.simultaneous;
+                let advice = if total > 4 { "High concurrency. Reduce to 1 file × 2 connections if transfers stall." }
+                             else { "Start with 1 file × 2 connections. Try 2 × 2 if stable." };
+                ctl::label_set_text(GetDlgItem(self.downloads, ID_LIMIT_HINT as i32),
+                    &format!("Up to {total} simultaneous connections    ·    {advice}"));
             }
             self.rebuilding = true;
             let changed = self.job_ids.iter().ne(self.state.jobs.iter().map(|j| &j.id));

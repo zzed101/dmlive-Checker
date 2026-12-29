@@ -374,13 +374,13 @@ impl App {
         let s = self.state.settings.clone();
         let l1 = ctl::new_label(p, inst, 0, "Parallel files", false, Fg::Muted, LabelBg::Surface, Align::Left, false, 0);
         ctl::place(l1, 12, 11, 82, 24, A_DEFAULT, &mut l);
-        let (pe, ps) = ctl::new_spin(p, inst, ID_PARALLEL_EDIT as usize, ID_PARALLEL_SPIN as usize, 1, 3, s.simultaneous);
+        let (pe, ps) = ctl::new_spin(p, inst, ID_PARALLEL_EDIT as usize, ID_PARALLEL_SPIN as usize, 1, 5, s.simultaneous);
         self.parallel_edit = pe;
         self.parallel_spin = ps;
         ctl::place_spin(pe, ps, 98, 12, 50, &mut l);
         let l2 = ctl::new_label(p, inst, 0, "Connections per file", false, Fg::Muted, LabelBg::Surface, Align::Left, false, 0);
         ctl::place(l2, 169, 11, 134, 24, A_DEFAULT, &mut l);
-        let (le, ls) = ctl::new_spin(p, inst, ID_LANES_EDIT as usize, ID_LANES_SPIN as usize, 1, 4, s.connections);
+        let (le, ls) = ctl::new_spin(p, inst, ID_LANES_EDIT as usize, ID_LANES_SPIN as usize, 1, 5, s.connections);
         self.lanes_edit = le;
         self.lanes_spin = ls;
         ctl::place_spin(le, ls, 305, 12, 50, &mut l);
@@ -390,6 +390,8 @@ impl App {
         ctl::place(b1, 630, 9, 100, 28, A_RIGHT, &mut l);
         let b2 = ctl::new_button(p, inst, ID_BTN_RESUMEALL as usize, "Resume all", BtnKind::Normal, false);
         ctl::place(b2, 740, 9, 100, 28, A_RIGHT, &mut l);
+        let hint = ctl::new_label(p, inst, ID_LIMIT_HINT as usize, "", false, Fg::Muted, LabelBg::Surface, Align::Left, false, 0);
+        ctl::place(hint, 12, 39, 828, 22, A_ACROSS, &mut l);
         self.jobs = ctl::new_fastlist(
             p,
             inst,
@@ -398,7 +400,7 @@ impl App {
             &self.download_cols.definitions(),
         );
         self.download_cols.apply(self.jobs);
-        ctl::place(self.jobs, 0, 47, 854, 281, A_FULL, &mut l);
+        ctl::place(self.jobs, 0, 66, 854, 262, A_FULL, &mut l);
         self.empty_queue = ctl::new_label(
             p,
             inst,
@@ -411,7 +413,7 @@ impl App {
             false,
             0,
         );
-        ctl::place(self.empty_queue, 0, 76, 854, 249, A_FULL, &mut l);
+        ctl::place(self.empty_queue, 0, 95, 854, 230, A_FULL, &mut l);
         // Native progress bar, hidden until a selected job has a known size.
         let pclass = util::wide("msctls_progress32");
         let prog = CreateWindowExW(
@@ -443,6 +445,8 @@ impl App {
         ctl::place(self.remove_btn, 258, 376, 112, 28, A_BOTTOM, &mut l);
         self.open_job_btn = ctl::new_button(p, inst, ID_BTN_OPENJOB as usize, "Show folder", BtnKind::Normal, false);
         ctl::place(self.open_job_btn, 380, 376, 112, 28, A_BOTTOM, &mut l);
+        let find = ctl::new_button(p, inst, ID_FIND_ZIPS as usize, "Find and extract ZIPs…", BtnKind::Normal, false);
+        ctl::place(find, 502, 376, 174, 28, A_BOTTOM, &mut l);
         self.clear_btn = ctl::new_button(p, inst, ID_BTN_CLEAR as usize, "Clear finished", BtnKind::Normal, false);
         ctl::place(self.clear_btn, 706, 376, 134, 28, A_BOTTOMRIGHT, &mut l);
         proc::set_panel_layout(p, l);
@@ -450,7 +454,8 @@ impl App {
             ctl::set_enabled(b, false);
         }
         ShowWindow(self.progress, SW_HIDE);
-        tray::tip_add(self.auto, "Applies to new downloads. Right-click a queued or paused ZIP to change it individually.");
+        tray::tip_add(b2, "Resume paused downloads and retry failed jobs.");
+        tray::tip_add(self.auto, "Applies to unfinished downloads. Right-click a waiting or paused ZIP to override it.");
         tray::tip_add(self.lanes_edit, "Takes effect when a download starts or resumes.");
         tray::tip_add(self.parallel_edit, "Lower limits apply as current downloads finish.");
     }
@@ -935,6 +940,7 @@ impl App {
             ID_BTN_REMOVE => self.remove_jobs(),
             ID_BTN_OPENJOB => self.open_job(),
             ID_BTN_CLEAR => self.clear_finished(),
+            ID_FIND_ZIPS => unsafe { dialogs::organize::extract(self.hwnd, self.state.settings.clone()); },
             ID_BTN_DOWNLOAD => self.queue_selection(),
             ID_BTN_OPENPAGE => self.source(),
             ID_BTN_SHOW => self.show_selected(),
@@ -982,14 +988,15 @@ impl App {
                 Err(_) => return,
             };
             if parallel {
-                if (1..=3).contains(&v) && v != self.state.settings.simultaneous {
+                if (1..=5).contains(&v) && v != self.state.settings.simultaneous {
                     self.state.settings.simultaneous = v;
                     self.save();
                     self.pump();
                 }
-            } else if (1..=4).contains(&v) && v != self.state.settings.connections {
+            } else if (1..=5).contains(&v) && v != self.state.settings.connections {
                 self.state.settings.connections = v;
                 self.save();
+                self.update_jobs();
             }
         }
     }
@@ -997,9 +1004,9 @@ impl App {
     pub fn on_spin_delta(&mut self, spin: HWND, pos: i32, delta: i32) -> bool {
         // Returns true when the change is allowed.
         let (which, min, max) = if spin == self.parallel_spin {
-            (true, 1, 3)
+            (true, 1, 5)
         } else if spin == self.lanes_spin {
-            (false, 1, 4)
+            (false, 1, 5)
         } else {
             return false;
         };
@@ -1016,6 +1023,7 @@ impl App {
         } else if self.state.settings.connections != new {
             self.state.settings.connections = new;
             self.save();
+            self.update_jobs();
         }
         true
     }

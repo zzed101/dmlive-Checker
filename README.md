@@ -83,9 +83,11 @@ The extraction setting also applies to unfinished jobs. To override it, right-cl
 
 To unpack an already completed ZIP, select its row on **Downloads** and right-click **Extract saved ZIPs and keep originals**. You can select several rows at once. This works offline and leaves the ZIPs intact.
 
-Windows keeps partial downloads in folders ending in `.work`. It retries timeouts twice with fewer connections. If a download still fails, select it and click **Retry**. Leave the work folder in place to preserve resumable data.
+To find archives outside the download history, choose **Downloads → Find and extract ZIPs…**. Review ZIPs in the recording folder and its subfolders, including files the wiki doesn’t list. Select individual rows or extract all eligible ZIPs beside their originals. The scan skips existing output folders and unfinished jobs. Check the deletion setting shown before confirming. **Delete ZIP after extraction** applies to this operation too.
 
-Set simultaneous files and connections per file on **Downloads**. Pause, resume or remove selected jobs there. On macOS and Linux, a new transfer can use up to four connections when the server supports ranges and supplies a strong file identifier. Smaller ZIPs and other servers use a single connection.
+**Resume all** restarts paused and failed jobs. Temporary network failures trigger up to four retries with increasing delays. Windows reduces the connection count on retries. Leave Windows `.work` folders in place to preserve partial downloads.
+
+Both limits on **Downloads** go up to five. Start with **1 file × 2 connections**. Try **2 × 2** if transfers stay stable, or **1 × 1** if they stall. **5 × 5** can open 25 connections. The server’s limit is unconfirmed. Servers without suitable range support use one connection per file.
 
 **Add link…** accepts a direct DM Live ZIP URL. A recording page lets you choose sources. On macOS and Linux the page must already be indexed. Only queue files you have permission to download.
 

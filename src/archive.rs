@@ -419,6 +419,7 @@ fn extract_inner(
     delete_zip: bool,
     destination: &Path,
     tmp: &Path,
+    reviewed: Option<(u64,u64,u64)>,
     cancel: &Cancel,
     progress: &mut dyn FnMut(&str),
 ) -> Result<(), TransferError> {
@@ -429,6 +430,13 @@ fn extract_inner(
             Err(_) => ZipArchive::open(archive),
         }
     } else { ZipArchive::open(archive) }.map_err(TransferError::Failed)?;
+    if let Some(expected) = reviewed {
+        use std::os::windows::fs::MetadataExt;
+        let m = z.file.metadata().map_err(|e| TransferError::Failed(e.to_string()))?;
+        if expected != (m.creation_time(),m.last_write_time(),m.file_size()) {
+            return Err(TransferError::Failed("ZIP changed after review. Scan again.".into()));
+        }
+    }
     let file_len = z.len;
     if z.entries.is_empty() || z.entries.len() > 100_000 {
         return Err(TransferError::Failed("Unexpected file count.".into()));
@@ -551,15 +559,23 @@ pub fn extract_download(
     archive: &Path, destination: &Path, work: &Path, cancel: &Cancel,
     progress: &mut dyn FnMut(&str), delete_zip: bool,
 ) -> Result<(), TransferError> {
-    if destination.exists() {
+    extract_reviewed(archive, destination, work, cancel, progress, delete_zip, None)
+}
+
+pub fn extract_reviewed(
+    archive: &Path, destination: &Path, work: &Path, cancel: &Cancel,
+    progress: &mut dyn FnMut(&str), delete_zip: bool, reviewed: Option<(u64,u64,u64)>,
+) -> Result<(), TransferError> {
+    if destination.try_exists().map_err(|e| TransferError::Failed(e.to_string()))? {
         return Err(TransferError::Failed(
             "ZIP saved. Destination exists, so extraction was skipped.".into(),
         ));
     }
     let tmp = work.join(util::guid_hex());
-    fs::create_dir_all(&tmp)
+    fs::create_dir_all(work).map_err(|e| TransferError::Failed(e.to_string()))?;
+    fs::create_dir(&tmp)
         .map_err(|e| TransferError::Failed(format!("Could not create staging folder: {e}")))?;
-    let result = extract_inner(archive, delete_zip, destination, &tmp, cancel, progress);
+    let result = extract_inner(archive, delete_zip, destination, &tmp, reviewed, cancel, progress);
     if result.is_err() && tmp.exists() {
         let _ = fs::remove_dir_all(&tmp);
     }

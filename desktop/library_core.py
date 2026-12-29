@@ -42,7 +42,7 @@ class SameHost(HTTPRedirectHandler):
 
 
 def request(url, **headers):
-    return build_opener(SameHost).open(Request(url, headers={"User-Agent": "dmlive-Checker/" + VERSION, **headers}), timeout=30)
+    return build_opener(SameHost).open(Request(url, headers={"User-Agent": "dmlive-Checker/" + VERSION, **headers}), timeout=60 if urlsplit(url).netloc == "media.dmlive.wiki" else 30)
 
 
 def latest():
@@ -251,6 +251,43 @@ def staging(dir):
             shutil.rmtree(path)
 
 
+def find_zips(root, busy):
+    items, skipped = [], []
+    names = {name.casefold() for name in busy}
+    def failed(exc):
+        skipped.append(str(exc))
+    for folder, dirs, files in os.walk(root, onerror=failed, followlinks=False):
+        parent = Path(folder)
+        dirs[:] = [d for d in dirs if not d.startswith(".dmlive-") and not (parent/d).is_symlink()]
+        for name in files:
+            path = parent/name
+            if path.suffix.casefold() != ".zip" or path.is_symlink():
+                continue
+            try:
+                target = path.with_suffix("")
+                if target.exists() or target.is_symlink() or not path.is_file():
+                    continue
+                meta = path.lstat()
+                if name.casefold() in names:
+                    skipped.append(f"{path.relative_to(root)} — Already in the download queue")
+                elif not meta.st_size:
+                    skipped.append(f"{path.relative_to(root)} — Empty ZIP")
+                else:
+                    items.append((path, meta))
+            except OSError as exc:
+                failed(exc)
+    return sorted(items), skipped
+
+
+def extract_checked(root, path, original, delete):
+    if path.resolve() != path or not path.is_relative_to(root):
+        raise ValueError("The ZIP path changed after review.")
+    now = path.lstat()
+    if not os.path.samestat(original, now) or (original.st_size,original.st_mtime_ns) != (now.st_size,now.st_mtime_ns):
+        raise ValueError("The ZIP changed after review.")
+    extract(path, delete)
+
+
 def extract(path, delete):
     folder = path.with_suffix("")
     original = path.lstat()
@@ -310,12 +347,48 @@ def download(root, name, row, opts, progress=None, policy=None):
 
 
 def transfer(url, path, connections, progress):
-    """Split only when the server provides ranges and a strong entity tag."""
+    from http.client import IncompleteRead, RemoteDisconnected
+    from urllib.error import HTTPError, URLError
+    from email.utils import parsedate_to_datetime
+    import ssl
+    import time
+
+    def retry(fn):
+        for attempt in range(5):
+            try:
+                return fn()
+            except (TimeoutError, ConnectionError, IncompleteRead, RemoteDisconnected, URLError, ssl.SSLEOFError) as exc:
+                delay = 2 << attempt
+                if attempt == 4:
+                    raise
+                if isinstance(exc, HTTPError):
+                    if exc.code not in (408, 429, 500, 502, 503, 504):
+                        raise
+                    hint = exc.headers.get("Retry-After")
+                    if hint:
+                        delay = max(delay, int(hint) if hint.isdecimal() else
+                                    parsedate_to_datetime(hint).timestamp()-time.time())
+                    elif exc.code == 429:
+                        delay = 30
+                    exc.close()
+                elif isinstance(exc, URLError) and isinstance(exc.reason, ssl.SSLCertVerificationError):
+                    raise
+                if delay > 3600:
+                    raise
+                until = time.monotonic() + delay
+                while (remaining := until-time.monotonic()) > 0:
+                    if progress:
+                        with lock:
+                            progress(received, total)
+                    time.sleep(min(.25,remaining))
+
+    total = 0
+    # Split only with a strong entity tag and validated ranges.
     from concurrent.futures import ThreadPoolExecutor
     from threading import Lock
     from urllib.error import HTTPError
 
-    lanes = max(1, min(4, int(connections)))
+    lanes = max(1, min(5, int(connections)))
     received = 0
     lock = Lock()
     def report(count, total):
@@ -326,7 +399,10 @@ def transfer(url, path, connections, progress):
                 progress(received, total)
 
     def single():
-        with request(url) as src, path.open("xb") as dst:
+        nonlocal received,total
+        received = total = 0
+        with request(url) as src, path.open("r+b") as dst:
+            dst.truncate()
             total = int(src.headers.get("Content-Length", 0))
             if src.status != 200:
                 raise ValueError("Expected a complete download")
@@ -334,12 +410,13 @@ def transfer(url, path, connections, progress):
                 dst.write(chunk)
                 report(len(chunk), total)
             if total and dst.tell() != total:
-                raise ValueError("Incomplete download")
+                raise ConnectionError("Incomplete download")
 
+    path.touch(exist_ok=False)
     if lanes == 1:
-        return single()
+        return retry(single)
     try:
-        with request(url, Range="bytes=0-0") as probe:
+        with retry(lambda: request(url, Range="bytes=0-0")) as probe:
             match = re.fullmatch(r"bytes 0-0/(\d+)", probe.headers.get("Content-Range", ""))
             tag = probe.headers.get("ETag", "")
             safe = probe.status == 206 and match and re.fullmatch('"[^"]+"', tag) and len(probe.read(2)) == 1
@@ -348,25 +425,32 @@ def transfer(url, path, connections, progress):
             raise
         safe = False
     if not safe or int(match[1]) < 4 * 1024 * 1024:
-        return single()
+        return retry(single)
     total = int(match[1])
-    path.touch(exist_ok=False)
 
     def part(i):
         start, end = total*i//lanes, total*(i+1)//lanes-1
-        bounds = f"{start}-{end}"
-        with request(url, **{"Range":"bytes="+bounds, "If-Range":tag}) as src, path.open("r+b") as dst:
-            if (src.status != 206 or src.headers.get("ETag") != tag or
-                    src.headers.get("Content-Range") != f"bytes {bounds}/{total}"):
-                raise ValueError("The server changed the recording during download.")
-            dst.seek(start)
-            while chunk := src.read(256 * 1024):
-                if dst.tell()+len(chunk) > end+1:
-                    raise ValueError("Invalid range")
-                dst.write(chunk)
-                report(len(chunk), total)
-            if dst.tell() != end+1:
-                raise ValueError("Incomplete range")
+        def fetch_remaining():
+            nonlocal start
+            if start <= end:
+                fetch()
+        def fetch():
+            nonlocal start
+            bounds = f"{start}-{end}"
+            with request(url, **{"Range":"bytes="+bounds, "If-Range":tag}) as src, path.open("r+b") as dst:
+                if (src.status != 206 or src.headers.get("ETag") != tag or
+                        src.headers.get("Content-Range") != f"bytes {bounds}/{total}"):
+                    raise ValueError("The server changed the recording during download.")
+                dst.seek(start)
+                while chunk := src.read(256 * 1024):
+                    if dst.tell()+len(chunk) > end+1:
+                        raise ValueError("Invalid range")
+                    dst.write(chunk)
+                    start += len(chunk)
+                    report(len(chunk), total)
+                if dst.tell() != end+1:
+                    raise ConnectionError("Incomplete range")
+        retry(fetch_remaining)
     with ThreadPoolExecutor(max_workers=lanes) as workers:
         list(workers.map(part, range(lanes)))
 

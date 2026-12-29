@@ -88,6 +88,7 @@ pub struct ServerState {
     pub no_tag: AtomicBool,
     pub ignore_condition: AtomicBool,
     pub slow: AtomicBool,
+    pub throttle_once: AtomicBool,
     pub stall_once: AtomicBool,
     pub bad_zip: AtomicBool,
     pub respond_416_probe: AtomicBool,
@@ -110,6 +111,7 @@ impl ServerState {
             no_tag: AtomicBool::new(false),
             ignore_condition: AtomicBool::new(false),
             slow: AtomicBool::new(false),
+            throttle_once: AtomicBool::new(false),
             stall_once: AtomicBool::new(false),
             bad_zip: AtomicBool::new(false),
             respond_416_probe: AtomicBool::new(false),
@@ -233,6 +235,10 @@ fn serve(stream: TcpStream, data: Arc<Vec<u8>>, state: Arc<ServerState>) {
         return;
     }
     let _ = method;
+    if state.throttle_once.swap(false, Ordering::SeqCst) {
+        let _ = stream.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 3\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return;
+    }
 
     let mut range = false;
     let mut start = 0usize;

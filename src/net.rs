@@ -15,7 +15,8 @@ use tokio::runtime::Runtime;
 use url::Url;
 
 pub const HEADER_TIMEOUT: Duration = Duration::from_secs(25);
-pub const READ_TIMEOUT: Duration = Duration::from_secs(30);
+pub const READ_TIMEOUT: Duration = Duration::from_secs(60);
+pub const DOWNLOAD_HEADER_TIMEOUT: Duration = Duration::from_secs(50);
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 static WIKI_CLIENT: OnceLock<Client> = OnceLock::new();
 static DOWNLOAD_CLIENT: OnceLock<Client> = OnceLock::new();
@@ -40,8 +41,8 @@ pub fn block_on<F: std::future::Future>(f: F) -> F::Output {
 fn build_client(compression: bool) -> Client {
     let builder = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(HEADER_TIMEOUT)
-        .read_timeout(READ_TIMEOUT)
+        .connect_timeout(if compression { HEADER_TIMEOUT } else { DOWNLOAD_HEADER_TIMEOUT })
+        .read_timeout(if compression { Duration::from_secs(30) } else { READ_TIMEOUT })
         .user_agent(links::AGENT)
         .gzip(compression)
         .deflate(compression);

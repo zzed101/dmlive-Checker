@@ -153,7 +153,7 @@ dependencies = [
 
 [[package]]
 name = "dmlive-checker"
-version = "2.13.1"
+version = "2.14.0"
 dependencies = [
  "crc32fast",
  "embed-resource",

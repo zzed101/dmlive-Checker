@@ -1,8 +1,9 @@
-## Automatic extraction and download recovery
+## Downloads and bulk extraction
 
-- Changing **Extract downloads** now updates unfinished transfers, including queued jobs and retries. Explicit choices made from a job’s context menu take priority.
-- To unpack completed ZIPs, select them on **Downloads**, right-click and choose **Extract saved ZIPs and keep originals**. This works offline and never deletes the originals.
-- Windows automatically retries a timed-out transfer up to twice with fewer connections. It rechecks the server’s file identifier before reusing partial data. If a job already shows **Error**, select it and click **Retry**.
-- Fixed handling of large download ranges on 32-bit Windows.
+- **Resume all** now retries failed downloads alongside paused ones.
+- **Downloads → Find and extract ZIPs…** searches your recording folder and subfolders. Review the list and extract selected ZIPs or all eligible ones. Existing output folders stay untouched.
+- **Delete ZIP after extraction** also applies to bulk extraction. The app verifies the extracted files before deleting each ZIP. To always keep originals for completed jobs, use **Extract saved ZIPs and keep originals** from the download history.
+- Interrupted downloads now retry with increasing delays. Windows also allows more time for slow responses and reduces connections on retries.
+- Both download limits now go up to five. Start with one download and two connections. Five downloads with five connections each can open 25 connections, which may exceed the server’s capacity.
 
-Enabling **Delete ZIP after extraction** only authorizes deletion for new downloads. Existing ZIPs are preserved. Close the app before upgrading. Installers are unsigned.
+Close the app before upgrading. Installers are unsigned.

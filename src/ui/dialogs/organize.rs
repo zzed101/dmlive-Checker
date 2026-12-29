@@ -3,6 +3,8 @@ use super::*;
 use crate::state::{self,Job};
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::sync::{Arc, Mutex};
+use crate::cancel::Cancel;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path,PathBuf};
 use std::sync::mpsc::{self,Receiver};
@@ -42,6 +44,11 @@ pub unsafe fn notify(list:HWND,code:u32,lp:LPARAM)->LRESULT {
                 format!("Skipped    {}\r\nReason     {}",cells[0],cells[2])
             } else {
                 let current=if cells[1]=="Recording folder" {PathBuf::new()} else {PathBuf::from(&cells[1])};
+                if !GetPropW(list,util::wide("ExtractReview").as_ptr()).is_null() {
+                    let info=format!("ZIP       {}\r\nFolder   {}",current.join(&cells[0]).display(),current.join(&cells[2]).display());
+                    SetWindowTextW(detail,util::wide(&info).as_ptr());
+                    return 0;
+                }
                 let dest=match cells[2].strip_prefix("+  ") {
                     Some(child)=>current.join(child),None=>PathBuf::from(&cells[2])
                 };
@@ -106,6 +113,7 @@ fn stamp(meta:&fs::Metadata)->(u64,u64,u64) {
 #[derive(Default)]
 struct Plan {
     items:Vec<Item>,
+    deferred:Vec<Item>,
     notes:Vec<String>,
 }
 
@@ -218,7 +226,7 @@ fn plan(o:Options,packages:Vec<(Package,String)>,busy:HashSet<String>)->Plan {
     plan
 }
 
-fn move_one(root:&str,item:&Item)->Result<(),String> {
+fn validate_source(root:&str,item:&Item)->Result<(),String> {
     let parent=item.source.parent().ok_or("Missing source parent")?;
     let rel=parent.strip_prefix(root).map_err(|_|"Outside collection")?;
     if !rel.as_os_str().is_empty() {state::tour_destination(root,rel)?;}
@@ -232,6 +240,11 @@ fn move_one(root:&str,item:&Item)->Result<(),String> {
             else if current.2!=item.stamp.2 {"ZIP size changed"} else {"Last modified time changed"};
         return Err(format!("{reason}. Close any apps editing this item and review again."));
     }
+    Ok(())
+}
+
+fn move_one(root:&str,item:&Item)->Result<(),String> {
+    validate_source(root,item)?;
     let dir=item.target.parent().ok_or("Missing destination")?;
     let mut job=Job::new(String::new(),item.name.clone(),dir.to_string_lossy().into_owned(),false);
     job.collection=Some(root.into());
@@ -246,7 +259,60 @@ fn move_one(root:&str,item:&Item)->Result<(),String> {
     Ok(())
 }
 
+fn zip_plan(root:&str,busy:HashSet<String>) -> Plan {
+    let mut result=Plan::default();
+    let mut dirs=vec![PathBuf::from(root)];
+    while let Some(dir)=dirs.pop() {
+        let entries=match fs::read_dir(&dir) {
+            Ok(it)=>it,
+            Err(e)=>{result.notes.push(format!("{} — {e}",dir.display()));continue;}
+        };
+        for entry in entries {
+            let entry=match entry {Ok(e)=>e,Err(e)=>{result.notes.push(e.to_string());continue;}};
+            let source=entry.path();
+            let Some(name)=entry.file_name().to_str().map(str::to_owned) else {continue};
+            let meta=match entry.metadata() {
+                Ok(m)=>m,Err(e)=>{result.notes.push(format!("{} — {e}",source.display()));continue;}
+            };
+            if util::is_reparse(meta.file_attributes()) {continue;}
+            let lower=name.to_lowercase();
+            if meta.is_dir() {
+                if !(lower.starts_with(".dmlive-") && lower.ends_with(".work")) {dirs.push(source);}
+                continue;
+            }
+            if !meta.is_file() || !links::appears_zip(&name) {continue;}
+            let stem=links::stem_of(&name);
+            let target=dir.join(&stem);
+            if !links::file_name_ok(&stem) || stem.is_empty() || meta.len()==0 {
+                result.notes.push(format!("{} — Empty ZIP or invalid folder name",source.display()));
+            } else if busy.contains(&lower) {
+                result.notes.push(format!("{} — Already in the download queue",source.display()));
+            } else if !matches!(fs::symlink_metadata(&target),Err(e) if e.kind()==std::io::ErrorKind::NotFound) {
+                continue;
+            } else {
+                result.items.push(Item{source,target,name,stamp:stamp(&meta),folder:false,concert:false,inferred:false});
+            }
+        }
+    }
+    result.items.sort_by(|a,b|a.source.cmp(&b.source));
+    result
+}
+
+fn unpack_one(root:&str,item:&Item,delete:bool,progress:&mut dyn FnMut(&str))->Result<(),String> {
+    validate_source(root,item)?;
+    let work=item.source.parent().unwrap().join(format!(".dmlive-{}.work",util::guid_hex()));
+    fs::create_dir(&work).map_err(|e|e.to_string())?;
+    let result=crate::archive::extract_reviewed(&item.source,&item.target,&work,&Cancel::new(),
+        progress,delete,Some(item.stamp)).map_err(|e|e.message());
+    let _=fs::remove_dir(&work);
+    result
+}
+
 pub struct Review {
+    extract:bool,
+    delete:bool,
+    stop:Arc<Cancel>,
+    progress:Arc<Mutex<String>>,
     root:String,
     receiver:Receiver<Plan>,
     items:Vec<Item>,
@@ -258,10 +324,18 @@ pub unsafe fn tick(hwnd:HWND) {
     let ptr=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut DialogData;
     if ptr.is_null() {return;}
     let DialogKind::Review(ref mut r)=(*ptr).kind else {return;};
-    let plan=match r.receiver.try_recv() {
+    if r.extract && r.moving {
+        if let Ok(mut text)=r.progress.try_lock() {
+            if !text.is_empty() {
+                ctl::label_set_text(GetDlgItem(hwnd,HEAD),&text);
+                text.clear();
+            }
+        }
+    }
+    let mut plan=match r.receiver.try_recv() {
         Ok(p)=>p,
         Err(mpsc::TryRecvError::Empty)=>return,
-        Err(_)=>Plan{items:vec![],notes:vec!["The worker stopped unexpectedly. Rescan the collection.".into()]},
+        Err(_)=>Plan{deferred:vec![],items:vec![],notes:vec!["The worker stopped unexpectedly. Rescan the collection.".into()]},
     };
     KillTimer(hwnd,TIMER);
     let relative = |p:&Path| p.strip_prefix(&r.root).unwrap_or(p).display().to_string();
@@ -270,6 +344,8 @@ pub unsafe fn tick(hwnd:HWND) {
     ctl::list_clear(list);
     let finished=r.moving;
     let issues=plan.notes.len();
+    r.items.append(&mut plan.deferred);
+    if r.extract {ctl::button_label((*ptr).cancel_button,"Close");}
     let pending=if finished {&r.items} else {&plan.items};
     SetPropW(list,util::wide("FirstMove").as_ptr(),issues as _);
     ctl::set_enabled(list,true);
@@ -283,10 +359,10 @@ pub unsafe fn tick(hwnd:HWND) {
         let from=i.source.parent().unwrap();
         let to=i.target.parent().unwrap();
         let current=relative(from);
-        let target=match to.strip_prefix(from) {
+        let target=if r.extract {i.target.file_name().unwrap().to_string_lossy().into_owned()} else {match to.strip_prefix(from) {
             Ok(child) if from!=Path::new(&r.root)=>format!("+  {}",child.display()),
             _=>relative(to)
-        };
+        }};
         let kind=if i.folder {"Folder"} else {"ZIP"};
         ctl::list_add_row(list,&[if i.inferred {"By date"} else {kind},&i.source.file_name().unwrap().to_string_lossy(),
             if current.is_empty() {"Recording folder"} else {&current},&target]);
@@ -297,13 +373,17 @@ pub unsafe fn tick(hwnd:HWND) {
     let selected=GetDlgItem(hwnd,SELECTED as i32);
     ctl::set_enabled(selected,false);
     if !finished && remaining>0 {ctl::list_select_only(list,issues as i32);}
-    if finished && remaining==0 && issues==0 {
+    if finished && !r.extract && remaining==0 && issues==0 {
         SetWindowTextW((*ptr).path_edit,util::wide("All listed items moved successfully. No moves remaining.").as_ptr());
     }
     for button in [selected,(*ptr).ok_button] {
         ShowWindow(button,if remaining==0 {SW_HIDE} else {SW_SHOW});
     }
-    let note=if remaining>0 {
+    let note=if r.extract {
+        if remaining==0 {"No pending ZIPs. Existing destination folders are skipped."}
+        else if r.delete {"All ZIPs under the recording folder are included. Originals will be deleted only after verification."}
+        else {"All ZIPs under the recording folder are included. Originals will be kept. Use Ctrl or Shift to select rows."}
+    } else if remaining>0 {
         if pending.iter().any(|i|i.inferred) {"Ctrl or Shift selects multiple rows. Check matches marked By date before moving."}
         else {"Use Ctrl or Shift to select multiple rows. A + marks a subfolder inside the current folder."}
     } else if issues>0 {"Only skipped items remain. Resolve the issues, then reopen Review moves."}
@@ -317,6 +397,7 @@ pub unsafe fn tick(hwnd:HWND) {
     let heading=if r.moving {
         r.moving=false;
         for i in &plan.items {
+            if r.extract {continue;}
             for j in &mut app().state.jobs {
                 if j.finished() && j.name.eq_ignore_ascii_case(&i.name) && key(Path::new(&j.root))==key(i.source.parent().unwrap()) {
                     j.root=i.target.parent().unwrap().to_string_lossy().into_owned();
@@ -326,12 +407,14 @@ pub unsafe fn tick(hwnd:HWND) {
             }
 
         }
-        app().save();
+        if !r.extract {app().save();}
         app().scan(false);
-        format!("Moved {count} {noun}   ·   {remaining} remaining   ·   {issues} {issue}")
+        let action=if r.extract {"Extracted"} else {"Moved"};
+        format!("{action} {count} {noun}   ·   {remaining} remaining   ·   {issues} {issue}")
     } else {
         r.items=plan.items;
-        format!("{count} {noun} to move   ·   {issues} {issue}")
+        let action=if r.extract {"extract"} else {"move"};
+        format!("{count} {noun} to {action}   ·   {issues} {issue}")
     };
     ctl::label_set_text(GetDlgItem(hwnd,HEAD),&format!("{heading}     ·     {}",r.root));
     ctl::set_enabled((*ptr).ok_button,!r.items.is_empty());
@@ -343,7 +426,14 @@ pub unsafe fn tick(hwnd:HWND) {
 pub unsafe fn command(ptr:*mut DialogData,id:u32) {
     let hwnd=(*ptr).hwnd;
     let DialogKind::Review(ref mut r)=(*ptr).kind else {return;};
-    if r.moving {return;}
+    if r.moving {
+        if r.extract && id==CLOSE {
+            r.stop.cancel();
+            ctl::button_label((*ptr).cancel_button,"Stopping…");
+            ctl::set_enabled((*ptr).cancel_button,false);
+        }
+        return;
+    }
     if id==CLOSE {close_dialog(hwnd);return;}
     if !matches!(id,MOVE|SELECTED) || r.items.is_empty() {return;}
     let list=GetDlgItem(hwnd,LIST as i32);
@@ -357,16 +447,21 @@ pub unsafe fn command(ptr:*mut DialogData,id:u32) {
     let (w,h)=(d(460),d(170));
     let mut data=Box::new(DialogData::new(w,h));
     data.kind=DialogKind::ConfirmMove(false);
-    let Ok(dlg)=create_dialog(hwnd,"Confirm move",w,h,data) else {error_box(hwnd,"Could not open confirmation.");return;};
+    let Ok(dlg)=create_dialog(hwnd,if r.extract {"Confirm extraction"} else {"Confirm move"},w,h,data) else {error_box(hwnd,"Could not open confirmation.");return;};
     let mut layout=Vec::new();
     let noun=if count==1 {"item"} else {"items"};
     let head=if id==SELECTED {format!("Move {count} selected {noun}?")} else {format!("Move all {count} listed {noun}?")};
     let detail=if inferred==0 {"Existing files will never be replaced.".into()} else {format!("Matched by artist and date only: {inferred}. No files will be replaced.")};
-    for (text,y,bold) in [(head.as_str(),16,true),(detail.as_str(),48,false),("Canceling Settings will not undo these moves.",72,false)] {
+    let head=if r.extract {format!("Extract {count} {} {}?",if id==SELECTED {"selected"} else {"listed"}, if count==1 {"ZIP"} else {"ZIPs"})} else {head};
+    let detail=if r.extract {"Each ZIP gets a folder beside it. Existing files are skipped.".into()} else {detail};
+    let notice=if !r.extract {"Canceling Settings will not undo these moves."}
+        else if r.delete {"Delete each ZIP after verifying every extracted file."}
+        else {"The original ZIPs will be kept."};
+    for (text,y,bold) in [(head.as_str(),16,true),(detail.as_str(),48,false),(notice,72,r.delete)] {
         let label=ctl::new_label(dlg.hwnd,app().inst,0,text,bold,Fg::Ink,LabelBg::Surface,Align::Left,false,0);
         ctl::place(label,20,y,420,22,A_DEFAULT,&mut layout);
     }
-    for (id,text,x) in [(CONFIRM,"Move",192),(CLOSE as i32,"Cancel",320)] {
+    for (id,text,x) in [(CONFIRM,if r.extract {"Extract"} else {"Move"},192),(CLOSE as i32,"Cancel",320)] {
         let b=ctl::new_button(dlg.hwnd,app().inst,id as usize,text,if id==CONFIRM {BtnKind::Primary} else {BtnKind::Normal},false);
         if id==CONFIRM {(*dlg.data).ok_button=b;} else {(*dlg.data).cancel_button=b;}
         ctl::place(b,x,122,120,28,A_DEFAULT,&mut layout);
@@ -378,7 +473,7 @@ pub unsafe fn command(ptr:*mut DialogData,id:u32) {
     run_modal(&dlg,(*dlg.data).cancel_button,false);
     if !matches!((*dlg.data).kind,DialogKind::ConfirmMove(true)) {return;}
     drop(dlg);
-    if app().state.jobs.iter().any(Job::running) {error_box(hwnd,"Pause downloads and try again.");return;}
+    if !r.extract && app().state.jobs.iter().any(Job::running) {error_box(hwnd,"Pause downloads and try again.");return;}
     let notes=std::mem::take(&mut r.notes);
     let mut items=Vec::with_capacity(count);
     for (index,item) in std::mem::take(&mut r.items).into_iter().enumerate() {
@@ -392,12 +487,27 @@ pub unsafe fn command(ptr:*mut DialogData,id:u32) {
     r.moving=true;
     ctl::label_set_text(GetDlgItem(hwnd,HEAD),"Moving recordings…");
     ctl::set_enabled((*ptr).ok_button,false);
-    ctl::set_enabled((*ptr).cancel_button,false);
+    ctl::set_enabled((*ptr).cancel_button,r.extract);
+    let extract=r.extract;
+    let delete=r.delete;
+    let progress=r.progress.clone();
+    r.stop=Arc::new(Cancel::new());
+    let stop=r.stop.clone();
+    if extract {
+        ctl::button_label((*ptr).cancel_button,"Stop after ZIP");
+        ctl::label_set_text(GetDlgItem(hwnd,HEAD),"Extracting ZIPs…");
+    }
     SetTimer(hwnd,TIMER,120,None);
     std::thread::spawn(move || {
-        let mut result=Plan{notes,items:vec![]};
-        for i in items {
-            match move_one(&root,&i) {
+        let mut result=Plan{notes,..Default::default()};
+        for (index,i) in items.into_iter().enumerate() {
+            if stop.is_cancelled() {result.deferred.push(i);continue;}
+            let outcome=if extract {
+                unpack_one(&root,&i,delete,&mut |msg| {
+                    if let Ok(mut p)=progress.lock(){*p=format!("ZIP {} of {count}    ·    {}    ·    {msg}",index+1,i.name);}
+                })
+            } else {move_one(&root,&i)};
+            match outcome {
                 Ok(())=>result.items.push(i),
                 Err(e)=>result.notes.push(format!("{} — {e}",i.source.display())),
             }
@@ -406,23 +516,26 @@ pub unsafe fn command(ptr:*mut DialogData,id:u32) {
     });
 }
 
-pub unsafe fn show(owner:HWND,o:Options) {
-    if !o.auto_tour && !o.concert_folders {
+pub unsafe fn show(owner:HWND,o:Options) { review(owner,o,false); }
+pub unsafe fn extract(owner:HWND,o:Options) { review(owner,o,true); }
+
+unsafe fn review(owner:HWND,o:Options,extract:bool) {
+    if !extract && !o.auto_tour && !o.concert_folders {
         info_box(owner,"Enable tour or concert folders to preview a move. You can turn them off again afterwards.");
         return;
     }
-    if app().state.jobs.iter().any(Job::running) {
+    if !extract && app().state.jobs.iter().any(Job::running) {
         info_box(owner,"Pause downloads or wait for them to finish before organizing recordings.");
         return;
     }
     let a=app();
-    let packages=a.state.packages.iter().map(|p|(p.clone(),a.sources.resolve(p).tour.to_owned())).collect();
+    let packages=a.state.packages.iter().filter(|_|!extract).map(|p|(p.clone(),a.sources.resolve(p).tour.to_owned())).collect();
     let busy=a.state.jobs.iter().filter(|j|!j.finished()).map(|j|j.name.to_lowercase()).collect();
     let (tx,rx)=mpsc::channel();
     let (w,h)=(d(980),d(560));
     let mut data=Box::new(DialogData::new(w,h));
-    data.kind=DialogKind::Review(Box::new(Review{root:o.folder.clone(),receiver:rx,items:vec![],moving:false,notes:vec![]}));
-    let dlg=match create_dialog(owner,"Review moves  ·  dmlive Checker",w,h,data) {
+    data.kind=DialogKind::Review(Box::new(Review{extract,delete:extract && o.extract && o.delete_zip,stop:Arc::new(Cancel::new()),progress:Default::default(),root:o.folder.clone(),receiver:rx,items:vec![],moving:false,notes:vec![]}));
+    let dlg=match create_dialog(owner,if extract {"Find and extract ZIPs  ·  dmlive Checker"} else {"Review moves  ·  dmlive Checker"},w,h,data) {
         Ok(d)=>d,Err(e)=>{error_box(owner,&e);return;}
     };
     let hwnd=dlg.hwnd;
@@ -436,7 +549,8 @@ pub unsafe fn show(owner:HWND,o:Options) {
         ctl::place(label,20,y,940,22,A_ACROSS,&mut layout);
     }
     let list=ctl::new_fastlist(hwnd,inst,LIST as usize,ctl::ListKind::Review,
-        &[("Type",86),("Recording",300),("Current folder",220),("Destination / reason",310)]);
+        &[("Type",86),("Recording",300),("Current folder",220),(if extract {"Extracted folder / reason"} else {"Destination / reason"},310)]);
+    if extract {SetPropW(list,util::wide("ExtractReview").as_ptr(),1usize as _);}
     ctl::place(list,20,73,940,345,A_FULL,&mut layout);
     (*dlg.data).tab_order.push(list);
     let body=CreateWindowExW(0,util::wide("EDIT").as_ptr(),std::ptr::null(),
@@ -448,7 +562,7 @@ pub unsafe fn show(owner:HWND,o:Options) {
     ctl::place(body,20,428,940,70,A_BOTTOM|AR,&mut layout);
     (*dlg.data).path_edit=body;
     (*dlg.data).tab_order.push(body);
-    for (id,text,x) in [(SELECTED,"Move selected…",572),(MOVE,"Move all…",704),(CLOSE,"Close",836)] {
+    for (id,text,x) in [(SELECTED,if extract {"Extract selected…"} else {"Move selected…"},572),(MOVE,if extract {"Extract all…"} else {"Move all…"},704),(CLOSE,"Close",836)] {
         let b=ctl::new_button(hwnd,inst,id as usize,text,if id==SELECTED {BtnKind::Primary} else {BtnKind::Normal},false);
         if id==SELECTED {ctl::set_enabled(b,false);} else if id==MOVE {(*dlg.data).ok_button=b;ctl::set_enabled(b,false);} else {(*dlg.data).cancel_button=b;}
         ctl::place(b,x,512,124,28,A_BOTTOMRIGHT,&mut layout);
@@ -457,7 +571,7 @@ pub unsafe fn show(owner:HWND,o:Options) {
     proc::set_dialog_layout(hwnd,layout);
     apply_title_theme(hwnd);
     SetTimer(hwnd,TIMER,120,None);
-    std::thread::spawn(move ||{let _=tx.send(plan(o,packages,busy));});
+    std::thread::spawn(move ||{let _=tx.send(if extract {zip_plan(&o.folder,busy)} else {plan(o,packages,busy)});});
     run_modal(&dlg,list,false);
 }
 

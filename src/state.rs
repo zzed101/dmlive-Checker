@@ -485,8 +485,8 @@ fn options_from_xml(e: &xml::Element) -> Result<Options, String> {
             }
             "Folder" => o.folder = c.text.clone(),
             "Interval" => o.interval = parse_i32(&c.text, o.interval)?,
-            "Connections" => o.connections = parse_i32(&c.text, o.connections)?,
-            "Simultaneous" => o.simultaneous = parse_i32(&c.text, o.simultaneous)?,
+            "Connections" => o.connections = parse_i32(&c.text, o.connections)?.clamp(1, 5),
+            "Simultaneous" => o.simultaneous = parse_i32(&c.text, o.simultaneous)?.clamp(1, 5),
             "Startup" => o.startup = parse_bool(&c.text)?,
             "NotifyNew" => o.notify_new = parse_bool(&c.text)?,
             "NotifyMissing" => o.notify_missing = parse_bool(&c.text)?,

@@ -480,3 +480,36 @@ fn queue_defaults_respect_explicit_choices() {
     }
     assert_eq!(saved.jobs.iter().map(|j|j.extract).collect::<Vec<_>>(), [true,false,true,false]);
 }
+
+#[test]
+fn throttle_waits_before_retrying() {
+    let root = temp_root("throttle");
+    let server = TestServer::start(stored_zip("sample.bin", b"sample"));
+    server.state.throttle_once.store(true, Ordering::SeqCst);
+    let job = make_job("throttle.zip", &root, false);
+    let start = Instant::now();
+    Transfer::with_endpoint(&job, 5, Some(server.base_url())).run().unwrap();
+    assert!(start.elapsed() >= Duration::from_secs(3));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn five_parallel_downloads_with_five_connections() {
+    let root = temp_root("five");
+    let zip = stored_zip("sample.bin", &pseudo_random(4 * 1024 * 1024, 73));
+    let server = TestServer::start(zip.clone());
+    server.state.slow.store(true, Ordering::SeqCst);
+    let workers: Vec<_> = (0..5).map(|i| {
+        let job = make_job(&format!("sample{i}.zip"), &root, false);
+        let transfer = Transfer::with_endpoint(&job, 5, Some(server.base_url()));
+        thread::spawn(move || {
+            transfer.run().unwrap();
+            job.target()
+        })
+    }).collect();
+    for worker in workers {
+        assert!(fs::read(worker.join().unwrap()).unwrap() == zip);
+    }
+    assert!(server.state.peak.load(Ordering::SeqCst) > 5);
+    fs::remove_dir_all(root).unwrap();
+}

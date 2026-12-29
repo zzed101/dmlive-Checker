@@ -1704,3 +1704,66 @@ fn catalogue_search_timing() {
     times.sort_unstable();
     println!("80 edits, median {} us, p95 {} us, total {} us",times[39],times[75],times.iter().sum::<u128>());
 }
+
+#[test]
+fn ui_bulk_zip_review_and_retry_all() {
+    use std::fs;
+    use dmlive_checker::state::{from_xml, to_xml, Job};
+    let _g = lock();
+    for delete in [false,true] {
+        let (root,appdata,coll,state_path)=Harness::dirs(if delete {"bulk-delete"} else {"bulk-keep"});
+        let mut state=from_xml(&sample_state(&coll,"Dark")).unwrap();
+        state.settings.extract=true;
+        state.settings.delete_zip=delete;
+        state.jobs.clear();
+        let data=common::stored_zip("sample.bin", b"fixture");
+        for (name,phase) in [("paused.zip",Phase::Paused),("failed.zip",Phase::Error)] {
+            let mut j=Job::new(format!("https://media.dmlive.wiki/downloads/{name}"),
+                name.into(),coll.to_string_lossy().into_owned(),false);
+            j.status=phase;
+            fs::create_dir(j.work()).unwrap();
+            fs::write(j.work().join("owner"),&j.id).unwrap();
+            fs::write(j.work().join("published"),data.len().to_string()).unwrap();
+            fs::write(j.target(),&data).unwrap();
+            state.jobs.push(j);
+        }
+        let dir=coll.join("Tour").join("Concert");
+        fs::create_dir_all(dir.join("existing")).unwrap();
+        fs::create_dir_all(dir.join(".dmlive-job.work")).unwrap();
+        for name in ["existing.zip","first.zip","second.ZIP",".dmlive-job.work/partial.zip"] {
+            fs::write(dir.join(name),&data).unwrap();
+        }
+        fs::write(&state_path,to_xml(&state)).unwrap();
+        let (child,pid,hwnd)=Harness::spawn("bulk",&appdata,&coll,false);
+        let h=Harness {child,pid,hwnd,root,appdata,state_path,coll,exe:test_exe()};
+        send_cmd(hwnd,ID_TAB_DL,0);
+        send_cmd(hwnd,307,0);
+        assert!(wait_until(8000,||h.state().jobs.iter().all(|j|j.finished())));
+        assert!(h.coll.join("paused/sample.bin").exists() && h.coll.join("failed/sample.bin").exists());
+        send_cmd(hwnd,315,0);
+        let dlg=wait_for_dialog(pid).unwrap();
+        let list=need_child(dlg,957);
+        assert!(wait_until(5000,||lv_count(list)==2));
+        for (cmd,answer) in [(959,954),(959,958),(953,958)] {
+            send_cmd(dlg,cmd,0);
+            let mut confirm=std::ptr::null_mut();
+            assert!(wait_until(2000,|| {
+                confirm=windows_of(pid).into_iter().find(|&w| title_of(w).starts_with("Confirm extraction")).unwrap_or_default();
+                !confirm.is_null()
+            }));
+            send_cmd(confirm,answer,0);
+            assert!(wait_until(3000,||unsafe{IsWindow(confirm)==0}));
+            let expected=if answer==954 {2} else if cmd==959 {1} else {0};
+            assert!(wait_until(5000,||lv_count(list)==expected && enabled(need_child(dlg,954))));
+            assert_eq!(dir.join("first/sample.bin").exists(),answer==958);
+            assert_eq!(dir.join("second/sample.bin").exists(),cmd==953);
+        }
+        assert_eq!(dir.join("first.zip").exists(),!delete);
+        assert_eq!(dir.join("second.ZIP").exists(),!delete);
+        assert!(dir.join("existing.zip").exists());
+        assert!(!dir.join("existing/sample.bin").exists());
+        assert!(dir.join(".dmlive-job.work/partial.zip").exists());
+        send_cmd(dlg,954,0);
+        assert!(wait_until(2000,||unsafe{IsWindow(dlg)==0}));
+    }
+}

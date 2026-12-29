@@ -206,6 +206,21 @@ with checker.core.staging(tempfile.gettempdir()) as tmp:
     checker.preferences.report(app)
     snap(win.grab_current(),"status")
     win.grab_current().destroy()
+    from zipfile import ZipFile
+    fake = root / "Saved"
+    fake.mkdir()
+    with ZipFile(fake/"fixture.zip","w") as z:
+        z.writestr("fixture/file.txt",b"fixture")
+    app.opts.update(extract=True,delete=True)
+    review,table = checker.preferences.zip_review(app, root, checker.core.find_zips(root,set()))
+    win.update()
+    table.selection_set(next(k for k in table.keys if table.rows[k]["Recording"]=="fixture.zip"))
+    button(review,"Extract selected…").invoke()
+    win.update()
+    button(win.grab_current(),"Extract").invoke()
+    wait()
+    assert not (fake/"fixture.zip").exists() and (fake/"fixture/file.txt").read_bytes()==b"fixture"
+    review.destroy()
     app.opts["theme"] = "Light"
     app.theme()
     app.render()

@@ -43,22 +43,24 @@ class Queue:
         self.names = app.opts["queue"]
         self.paused = set(self.names)
         self.running, self.finished, self.errors = {}, {}, {}
-        self.pool = ThreadPoolExecutor(max_workers=3)
+        self.pool = ThreadPoolExecutor(max_workers=5)
         self.exiting = False
         self.timer = None
         self.files = tk.IntVar(value=app.opts.get("parallel", 1))
         self.lanes = tk.IntVar(value=app.opts.get("connections", 2))
         self.auto = tk.BooleanVar(value=app.opts.get("extract", False))
         label(page, "Parallel files", 12, 11, 82, "muted")
-        spinner(page, self.files, 98, 12, 50, 1, 3, self.configure)
+        spinner(page, self.files, 98, 12, 50, 1, 5, self.configure)
         label(page, "Connections per file", 169, 11, 134, "muted")
-        spinner(page, self.lanes, 305, 12, 50, 1, 4, self.configure)
+        spinner(page, self.lanes, 305, 12, 50, 1, 5, self.configure)
         check(page, "Auto-extract ZIPs", self.auto, 379, 11, 165, self.configure)
         button(page, "Pause all", lambda: self.pause(self.names), -224, 9, 100)
         button(page, "Resume all", lambda: self.resume(self.names), -114, 9, 100)
+        self.hint = label(page, "", 12, 39, -26, "muted", 22)
+        self.update_hint()
         widths = {"ZIP package":185, "Status":108, "Progress":76, "Received / total":161, "Speed":96, "ETA":75}
         self.table = place(Grid(page, widths, saved=app.opts.setdefault("jobs_layout", {}),
-                                weights={"ZIP package":5, "Received / total":1}), 0, 47, 0, -136)
+                                weights={"ZIP package":5, "Received / total":1}), 0, 66, 0, -155)
         self.table.changed = self.selected
         self.table.context = self.menu
         self.table.enter = self.open
@@ -68,14 +70,28 @@ class Queue:
         self.actions = [button(page, title, action, 14+122*i, -41, 112) for i,(title,action) in enumerate([
             ("Pause", lambda: self.pause(self.table.selection())), ("Resume", lambda: self.resume(self.table.selection())),
             ("Remove", self.remove), ("Show folder", self.open)])]
+        button(page,"Find and extract ZIPs…",self.find_zips,502,-41,174)
         self.clear = button(page, "Clear finished", self.clear_finished, -148, -41, 134)
+
+    def update_hint(self):
+        count = self.app.opts.get("parallel",1)*self.app.opts.get("connections",2)
+        advice = ("High concurrency. Reduce to 1 file × 2 connections if transfers stall." if count>4
+                  else "Start with 1 file × 2 connections. Try 2 × 2 if stable.")
+        self.hint.configure(text=f"Up to {count} simultaneous connections    ·    {advice}")
+
+    def find_zips(self):
+        from preferences import zip_review
+        root, busy = self.app.root, set(self.names)
+        self.app.run("Looking for ZIPs…", lambda:core.find_zips(root,busy),
+                     lambda result:zip_review(self.app,root,result))
 
     def configure(self):
         try:
-            self.app.opts.update(parallel=max(1,min(3,self.files.get())), connections=max(1,min(4,self.lanes.get())),
+            self.app.opts.update(parallel=max(1,min(5,self.files.get())), connections=max(1,min(5,self.lanes.get())),
                                  extract=self.auto.get())
         except tk.TclError:
             return
+        self.update_hint()
         if not self.auto.get():
             self.app.opts["delete"] = False
         self.sync_extraction()

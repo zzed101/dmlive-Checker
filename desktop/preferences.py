@@ -512,3 +512,118 @@ def review(app, result, options):
     table.changed = change
     refresh()
     return w,table
+
+
+def zip_review(app, root, result):
+    from threading import Event
+    from queue import SimpleQueue
+    items, skipped = result
+    delete = app.opts.get("extract") and app.opts.get("delete")
+    w = app.dialog("Find and extract ZIPs",width=980,height=560,resize=True)
+    w.minsize(768,406)
+    head = label(w,"",20,13,-40,"bold")
+    notice = ("Originals will be deleted only after verification." if delete else "Originals will be kept.")
+    label(w,"All ZIPs under the recording folder are included. "+notice,20,40,-40,"muted")
+    table = place(Grid(w,{"Type":86,"Recording":300,"Current folder":220,"Extracted folder / reason":310},
+                       weights={"Recording":32,"Current folder":24,"Extracted folder / reason":44}),20,73,-40,-215)
+    details = text_box(w,20,-132,-40,70)
+    stop = Event()
+    working = False
+
+    def change():
+        ids = table.selection()
+        selected.change(enabled=not working and any(i.isdigit() for i in ids))
+        if not ids:
+            put(details,"")
+        elif ids[0].isdigit():
+            path = items[int(ids[0])][0].relative_to(root)
+            put(details,f"ZIP       {path}\nFolder   {path.with_suffix('')}")
+        else:
+            put(details,skipped[int(ids[0][1:])])
+
+    def refresh(prefix=""):
+        rows={}
+        for i,reason in enumerate(skipped):
+            file,_,why=reason.rpartition(" — ")
+            rows[f"s{i}"]={"Type":"Skipped","Recording":file,"Extracted folder / reason":why}
+        for i,(path,_) in enumerate(items):
+            rows[str(i)]={"Type":"ZIP","Recording":path.name,
+                          "Current folder":str(path.parent.relative_to(root)) if path.parent!=root else "Recording folder",
+                          "Extracted folder / reason":path.stem}
+        table.selection_set([])
+        table.set_rows(rows)
+        if items:
+            table.selection_set("0")
+        head.configure(text=f"{prefix}{len(items)} to extract    ·    {len(skipped)} issues    ·    {root}")
+        all_btn.change(enabled=bool(items))
+        close.change(caption="Close",enabled=True)
+        if not items:
+            put(details,"No ZIPs remaining. Existing destination folders are skipped.")
+
+    def leave():
+        if working:
+            stop.set()
+            close.change(enabled=False,caption="Stopping…")
+        else:
+            w.destroy()
+
+    def confirm(every=False):
+        if working or app.busy:
+            return
+        ids = set(range(len(items))) if every else {int(i) for i in table.selection() if i.isdigit()}
+        if not ids:
+            return
+        batch = [it for i,it in enumerate(items) if i in ids]
+        dialog = app.dialog("Confirm extraction",w,460,170)
+        noun = "ZIP" if len(ids)==1 else "ZIPs"
+        label(dialog,f"Extract {len(ids)} {'listed' if every else 'selected'} {noun}?",20,16,420,"bold")
+        label(dialog,"Each ZIP gets a folder beside it. Existing files are skipped.",20,48,420)
+        label(dialog,notice,20,72,420,"bold" if delete else "ink")
+        def begin():
+            nonlocal working
+            dialog.destroy()
+            working=True
+            stop.clear()
+            close.change(caption="Stop after ZIP")
+            for b in (selected,all_btn):
+                b.change(enabled=False)
+            progress=SimpleQueue()
+            def work():
+                errors=[]
+                finished=set()
+                for path,stamp in batch:
+                    if stop.is_set():
+                        break
+                    progress.put(f"ZIP {len(finished)+1} of {len(batch)}    ·    {path.name}")
+                    try:
+                        core.extract_checked(root,path,stamp,delete)
+                    except Exception as exc:
+                        errors.append(f"{path.relative_to(root)} — {exc}")
+                    finished.add(path)
+                return finished,errors
+            def poll():
+                while not progress.empty():
+                    head.configure(text=progress.get())
+                if working:
+                    w.after(150,poll)
+            def done(result):
+                nonlocal working
+                working=False
+                finished,errors=result
+                table.selection_set([])
+                items[:]=[it for it in items if it[0] not in finished]
+                skipped.extend(errors)
+                refresh(f"Extracted {len(finished)-len(errors)}    ·    ")
+                app.rescan()
+            app.run("Extracting ZIPs…",work,done)
+            poll()
+        button(dialog,"Extract",begin,192,122,120,"primary")
+        button(dialog,"Cancel",dialog.destroy,320,122,120).focus_set()
+    selected=button(w,"Extract selected…",confirm,-408,-48,124,"primary")
+    all_btn=button(w,"Extract all…",lambda:confirm(True),-276,-48,124)
+    close=button(w,"Close",leave,-144,-48,124)
+    w.protocol("WM_DELETE_WINDOW",leave)
+    w.bind("<Escape>",lambda _:leave())
+    table.changed=change
+    refresh()
+    return w,table

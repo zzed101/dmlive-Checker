@@ -22,6 +22,8 @@ use url::Url;
 
 const FILE_SHARE_READ: u32 = 0x1;
 const FILE_SHARE_WRITE: u32 = 0x2;
+// All download workers share one media host. A busy response slows the queue.
+static COOLDOWN: Mutex<Option<Instant>> = Mutex::new(None);
 const MIN_SPLIT: i64 = 512 * 1024;
 
 #[derive(Debug)]
@@ -52,12 +54,12 @@ struct Failure {
     message: String,
     chain: Vec<String>,
     tls: bool,
-    timeout: bool,
+    retry: bool,
 }
 
 impl Failure {
     fn local(message: impl Into<String>) -> Failure {
-        Failure { message: message.into(), chain: Vec::new(), tls: false, timeout: false }
+        Failure { message: message.into(), chain: Vec::new(), tls: false, retry: false }
     }
 }
 
@@ -354,7 +356,7 @@ impl Transfer {
         snapshot.diag = None;
         let shared = Arc::new(TransferShared::new(snapshot.id.clone(), snapshot.extract, snapshot.delete_zip));
         let work = snapshot.work();
-        let count = connections.clamp(1, 4) as usize;
+        let count = connections.clamp(1, 5) as usize;
         Arc::new(Transfer {
             job: snapshot.clone(),
             count,
@@ -407,10 +409,19 @@ impl Transfer {
         TransferError::Failed(msg.into())
     }
 
-    fn net_fail(&self, short: String, chain: Vec<String>, tls: bool, timeout: bool) -> TransferError {
+    fn net_fail(&self, short: String, chain: Vec<String>, tls: bool, retry: bool) -> TransferError {
         self.diag_line(format!("  error: {short}"));
-        self.record_failure(Failure { message: short.clone(), chain, tls, timeout });
+        self.record_failure(Failure { message: short.clone(), chain, tls, retry });
         TransferError::Failed(short)
+    }
+
+    fn transport_error(&self, e: reqwest::Error) -> TransferError {
+        let transient = e.is_timeout() || e.is_body() || e.is_decode() || e.is_connect();
+        let (short, chain, tls) = net::classify_error(e);
+        let interrupted = chain.iter().any(|s| {
+            s.contains("close_notify") || s.to_ascii_lowercase().contains("unexpected eof")
+        });
+        self.net_fail(short, chain, tls, interrupted || (transient && !tls))
     }
 
     fn http_fail(&self, reply: &Reply) -> TransferError {
@@ -421,7 +432,25 @@ impl Transfer {
             g.http_status = Some(line.clone());
         }
         self.diag_line(format!("  HTTP status: {line}"));
-        self.fail(format!("The remote server returned an error: ({}) {}.", reply.status, reason))
+        let message = format!("The remote server returned an error: ({}) {}.", reply.status, reason);
+        if matches!(reply.status, 408 | 429 | 500 | 502 | 503 | 504) {
+            let wait = reply.response.headers().get("retry-after");
+            if wait.is_some() || reply.status == 429 {
+                let seconds = match wait {
+                    None => 30,
+                    Some(raw) => match raw.to_str().ok().and_then(|s| s.parse::<u64>().ok()) {
+                        Some(n) => n.min(86400),
+                        None => return self.fail(format!("{message} Server requested a later retry. Check Retry-After before resuming.")),
+                    }
+                };
+                if let Ok(mut until) = COOLDOWN.lock() {
+                    let end = Instant::now() + Duration::from_secs(seconds);
+                    *until = Some(until.map_or(end, |old| old.max(end)));
+                }
+            }
+            return self.net_fail(message, vec![], false, true);
+        }
+        self.fail(message)
     }
 
     fn render_details(&self, failure: &Failure) -> String {
@@ -555,21 +584,22 @@ impl Transfer {
 
     async fn download_with_retry(self: &Arc<Self>) -> Result<(), TransferError> {
         let mut lanes = self.count;
-        for attempt in 0..=2 {
+        const RETRIES: u32 = 4;
+        for attempt in 0..=RETRIES {
             let result = self.download(lanes).await;
-            if attempt == 2 || !matches!(&result, Err(TransferError::Failed(_))) {
+            if attempt == RETRIES || !matches!(&result, Err(TransferError::Failed(_))) {
                 return result;
             }
             // All range workers have joined and checkpointed. Re-probe the
             // validator before reusing bytes and lower pressure on a slow server.
-            let timed_out = self.pending_failure.lock().ok().is_some_and(|mut slot| {
-                slot.take_if(|f| f.timeout).is_some()
+            let retry = self.pending_failure.lock().ok().is_some_and(|mut slot| {
+                slot.take_if(|f| f.retry).is_some()
             });
-            if !timed_out { return result; }
+            if !retry { return result; }
             lanes = (lanes / 2).max(1);
             self.set_stage("Retrying");
-            self.set_note(&format!("Connection timed out. Retry {} of 2.", attempt + 1));
-            self.diag_line(format!("Timeout, retry {} with {lanes} connection(s)", attempt + 1));
+            self.set_note(&format!("Connection interrupted. Retry {} of {RETRIES}.", attempt + 1));
+            self.diag_line(format!("Transient failure, retry {} with {lanes} connection(s)", attempt + 1));
             tokio::select! {
                 _ = self.shared.stop.cancelled() => return Err(TransferError::Stopped),
                 _ = tokio::time::sleep(Duration::from_secs(2 << attempt)) => {}
@@ -605,9 +635,7 @@ impl Transfer {
                         if self.shared.stop.is_cancelled() {
                             return Err(TransferError::Stopped);
                         }
-                        let timeout = e.is_timeout();
-                        let (short, chain, tls) = net::classify_error(e);
-                        return Err(self.net_fail(short, chain, tls, timeout));
+                        return Err(self.transport_error(e));
                     }
                 }
             }
@@ -694,6 +722,16 @@ impl Transfer {
                 }
                 effective = ep.join(&pq).map_err(|_| self.fail("Invalid test endpoint."))?;
             }
+            loop {
+                let deadline = COOLDOWN.lock().ok().and_then(|g| *g);
+                let Some(delay) = deadline.and_then(|t| t.checked_duration_since(Instant::now())) else { break };
+                self.set_note(&format!("Server busy. Waiting {} s before retrying.", delay.as_secs()+1));
+                tokio::select! {
+                    _ = self.shared.stop.cancelled() => return Err(TransferError::Stopped),
+                    _ = wait_abort(abort) => return Err(TransferError::Aborted),
+                    _ = tokio::time::sleep(delay) => {}
+                }
+            }
             let mut rb = net::download_client().get(effective.clone());
             if on_wiki(&effective) {
                 rb = rb.header(REFERER, "https://dmlive.wiki/");
@@ -722,7 +760,7 @@ impl Transfer {
             let outcome = tokio::select! {
                 _ = self.shared.stop.cancelled() => SendResult::Stopped,
                 _ = wait_abort(abort) => SendResult::Aborted,
-                r = tokio::time::timeout(net::HEADER_TIMEOUT, rb.send()) => match r {
+                r = tokio::time::timeout(net::DOWNLOAD_HEADER_TIMEOUT, rb.send()) => match r {
                     Err(_) => SendResult::TimedOut,
                     Ok(v) => SendResult::Done(v),
                 },
@@ -731,17 +769,15 @@ impl Transfer {
                 SendResult::Stopped => return Err(TransferError::Stopped),
                 SendResult::Aborted => return Err(TransferError::Aborted),
                 SendResult::TimedOut => {
-                    let chain = vec![format!("header timeout after {} s", net::HEADER_TIMEOUT.as_secs())];
-                    return Err(self.net_fail("Request timed out after 25 s.".into(), chain, false, true));
+                    let chain = vec![format!("header timeout after {} s", net::DOWNLOAD_HEADER_TIMEOUT.as_secs())];
+                    return Err(self.net_fail(format!("Request timed out after {} s.", net::DOWNLOAD_HEADER_TIMEOUT.as_secs()), chain, false, true));
                 }
                 SendResult::Done(Ok(r)) => r,
                 SendResult::Done(Err(e)) => {
                     if self.shared.stop.is_cancelled() {
                         return Err(TransferError::Stopped);
                     }
-                    let timeout = e.is_timeout();
-                    let (short, chain, tls) = net::classify_error(e);
-                    return Err(self.net_fail(short, chain, tls, timeout));
+                    return Err(self.transport_error(e));
                 }
             };
             let elapsed = started.elapsed().as_millis();
@@ -872,7 +908,7 @@ impl Transfer {
                     if gap.end == i64::MAX {
                         break;
                     }
-                    return Err(self.fail("Transfer interrupted. Resume to continue."));
+                    return Err(self.net_fail("Transfer interrupted. Resume to continue.".into(), vec![], false, true));
                 }
                 Err(e) => {
                     if self.shared.stop.is_cancelled() {
@@ -881,9 +917,7 @@ impl Transfer {
                     if abort.map_or(false, |a| a.is_cancelled()) {
                         return Err(TransferError::Aborted);
                     }
-                    let timeout = e.is_timeout();
-                    let (short, chain, tls) = net::classify_error(e);
-                    return Err(self.net_fail(short, chain, tls, timeout));
+                    return Err(self.transport_error(e));
                 }
             }
         }

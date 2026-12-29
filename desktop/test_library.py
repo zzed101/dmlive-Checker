@@ -191,3 +191,37 @@ class Collection(unittest.TestCase):
             self.assertIn(self.path,paths)
             self.assertIn(self.path.with_suffix(""),paths)
             self.assertEqual((self.path.with_suffix("")/"a/b.txt").read_bytes(),b"sample")
+
+    def test_bulk_review_preserves_unrelated_data(self):
+        for folder in ("Tour", ".dmlive-job.work"):
+            sub = self.root / folder
+            sub.mkdir()
+            (sub/"other.ZIP").write_bytes(self.path.read_bytes())
+        items,issues = core.find_zips(self.root,{self.name})
+        self.assertEqual(len(items),1)
+        self.assertEqual(len(issues),1)
+        path,stamp=items[0]
+        core.extract_checked(self.root,path,stamp,False)
+        self.assertTrue(path.exists())
+        self.assertEqual(core.find_zips(self.root,{self.name})[0],[])
+        with self.assertRaises(ValueError):
+            self.path.write_bytes(b"changed")
+            core.extract_checked(self.root,self.path,stamp,True)
+        self.assertTrue(self.path.exists())
+
+    def test_retry_resumes_incomplete_range(self):
+        from io import BytesIO
+        data = bytes(range(251))*17000
+        out = self.root / "parts"
+        starts=[]
+        def serve(url, **headers):
+            start,end=map(int,headers["Range"][6:].split("-"))
+            starts.append(start)
+            result=BytesIO(data[start:100] if start==0 and end>100 else data[start:end+1])
+            result.status=206
+            result.headers={"ETag":'"edition1"',"Content-Range":f"bytes {start}-{end}/{len(data)}"}
+            return result
+        with patch.object(core,"request",side_effect=serve):
+            core.transfer("test",out,5,None)
+        self.assertIn(100,starts)
+        self.assertEqual(out.read_bytes(),data)

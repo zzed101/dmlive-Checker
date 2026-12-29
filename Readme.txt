@@ -1,4 +1,4 @@
-dmlive Checker 2.13.1   |   Windows x64, x86 and ARM64
+dmlive Checker 2.14.0   |   Windows x64, x86 and ARM64
 =====================================
 
 Getting started
@@ -259,18 +259,19 @@ A source page lets you select from its ZIP links. Only add trusted links
 to files you are authorized to download. A queue entry keeps the destination
 that was selected when it was added. Existing files are left untouched.
 
-Parallel files (1-3) sets how many files run at once. Connections per file
-(1-4) applies on start or resume. Defaults are one transfer, two connections.
+Parallel files and Connections per file each range from 1 to 5.
+Start with 1 file and 2 connections. Try 2 x 2 on stable connections or
+1 x 1 if downloads stall. The server may limit traffic below 5 x 5.
 The monitor shows progress, speed, ETA and error details. Click the line
 below the list for full details about a selected job. Pause before removal.
 Remove discards the job and its partial data. Clear finished only clears
-history. Resume all leaves failed transfers for individual retry.
+history. Resume all restarts paused and failed transfers.
 
 Range-capable servers with a strong ETag or Last-Modified date support
 persistent partial transfers. Completed spans are checkpointed every four
 seconds and on pause. If the validator changes the transfer restarts.
 Servers lacking these features use one stream and start over on resume.
-A timeout triggers up to two retries with fewer connections. Leave .work
+A timeout triggers up to four retries with fewer connections. Leave .work
 folders in place so Retry can reuse partial downloads.
 Exit preserves queued work for next launch. Explicitly paused jobs stay
 paused. A lower parallel-file limit takes effect as running jobs finish.
@@ -282,6 +283,10 @@ untouched. To extract them, select their rows on Downloads and right-click
 Extract saved ZIPs and keep originals. The app checks ZIP structure
 before publishing the file. Extraction checks each file's size and CRC-32
 in a staging directory. A matching top-level folder is not repeated.
+Find and extract ZIPs scans the recording folder and subfolders, including
+ZIPs outside the download history. Review the list and extract selected
+items or all eligible ZIPs. This action uses your ZIP deletion setting.
+
 Delete ZIP after extraction is off by default. When you select it before
 queueing a release, the checker reads the extracted files back and compares
 each size and CRC-32 to the archive. A failed check leaves the ZIP in place.
