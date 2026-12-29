@@ -92,6 +92,7 @@ class Checker:
         self.download_btn = button(page, "Download", self.download, 14, -41, 120, "primary")
         self.page_btn = button(page, "Open page", self.open_page, 144, -41, 120)
         self.folder_btn = button(page, "Show folder", self.open_folder, 274, -41, 120)
+        button(page, "Find and extract ZIPs…", self.find_zips, 404, -41, 168)
         self.seen = button(page, "Mark all seen", self.mark_seen, -272, -41, 124)
         button(page, "Rescan folder", self.rescan, -138, -41, 124)
         self.layout_filters()
@@ -314,6 +315,16 @@ class Checker:
                 if text.startswith("Checking DM") and self.root.is_dir():
                     self.rescan()
         self.win.after(100, poll)
+
+    def find_zips(self):
+        from tkinter import filedialog
+        path = filedialog.askdirectory(parent=self.win, initialdir=self.root, mustexist=True,
+                                       title="Search this folder and its subfolders for ZIPs")
+        if not path:
+            return
+        root, busy, collection = Path(path).resolve(), set(self.queue.names), self.root
+        self.run("Looking for ZIPs…", lambda: core.find_zips(root, busy, collection),
+                 lambda result: preferences.zip_review(self, root, result))
 
     def rescan(self):
         def done(found):

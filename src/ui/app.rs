@@ -356,6 +356,8 @@ impl App {
         ctl::place(self.page_btn, 144, 376, 120, 28, A_BOTTOM, &mut l);
         self.show_btn = ctl::new_button(p, inst, ID_BTN_SHOW as usize, "Show folder", BtnKind::Normal, false);
         ctl::place(self.show_btn, 274, 376, 120, 28, A_BOTTOM, &mut l);
+        let find = ctl::new_button(p, inst, ID_FIND_ZIPS as usize, "Find and extract ZIPs…", BtnKind::Normal, false);
+        ctl::place(find, 404, 376, 168, 28, A_BOTTOM, &mut l);
         self.seen_btn = ctl::new_button(p, inst, ID_BTN_SEEN as usize, "Mark all seen", BtnKind::Normal, false);
         ctl::place(self.seen_btn, 582, 376, 124, 28, A_BOTTOMRIGHT, &mut l);
         self.rescan_btn = ctl::new_button(p, inst, ID_BTN_RESCAN as usize, "Rescan folder", BtnKind::Normal, false);
@@ -445,8 +447,6 @@ impl App {
         ctl::place(self.remove_btn, 258, 376, 112, 28, A_BOTTOM, &mut l);
         self.open_job_btn = ctl::new_button(p, inst, ID_BTN_OPENJOB as usize, "Show folder", BtnKind::Normal, false);
         ctl::place(self.open_job_btn, 380, 376, 112, 28, A_BOTTOM, &mut l);
-        let find = ctl::new_button(p, inst, ID_FIND_ZIPS as usize, "Find and extract ZIPs…", BtnKind::Normal, false);
-        ctl::place(find, 502, 376, 174, 28, A_BOTTOM, &mut l);
         self.clear_btn = ctl::new_button(p, inst, ID_BTN_CLEAR as usize, "Clear finished", BtnKind::Normal, false);
         ctl::place(self.clear_btn, 706, 376, 134, 28, A_BOTTOMRIGHT, &mut l);
         proc::set_panel_layout(p, l);

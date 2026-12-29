@@ -1,9 +1,26 @@
-## Downloads and bulk extraction
+### What's New
 
-- **Resume all** now retries failed downloads alongside paused ones.
-- **Downloads → Find and extract ZIPs…** searches your recording folder and subfolders. Review the list and extract selected ZIPs or all eligible ones. Existing output folders stay untouched.
-- **Delete ZIP after extraction** also applies to bulk extraction. The app verifies the extracted files before deleting each ZIP. To always keep originals for completed jobs, use **Extract saved ZIPs and keep originals** from the download history.
-- Interrupted downloads now retry with increasing delays. Windows also allows more time for slow responses and reduces connections on retries.
-- Both download limits now go up to five. Start with one download and two connections. Five downloads with five connections each can open 25 connections, which may exceed the server’s capacity.
+**Recordings → Find and extract ZIPs…** now searches any folder you choose, including its subfolders. You can unpack archives on another drive without changing your recording folder or adding them to the download queue.
 
-Close the app before upgrading. Installers are unsigned.
+Review the list, then choose **Extract selected** or **Extract all**. Each archive unpacks beside the ZIP. Existing output folders are skipped.
+
+### Bug Fixes
+
+A queued download no longer hides a ZIP with the same name outside your collection.
+
+> [!WARNING]
+> The search includes unrelated ZIPs. **Delete ZIP after extraction** applies to this batch. The app checks file sizes and CRC-32 values before removing an archive.
+
+### Breaking Changes
+
+None. Your settings stay in place. The download history still offers **Extract saved ZIPs and keep originals**.
+
+### Upgrade
+
+Exit the app and download your installer from **Assets**. For Windows x64, run this from the download folder in PowerShell.
+
+```powershell
+msiexec.exe /i ".\dmlive-Checker-2.15.0-Windows-x64.msi"
+```
+
+[Other platforms and architectures](https://github.com/zzed101/dmlive-Checker#first-scan) · Installers are unsigned.

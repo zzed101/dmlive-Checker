@@ -212,7 +212,15 @@ with checker.core.staging(tempfile.gettempdir()) as tmp:
     with ZipFile(fake/"fixture.zip","w") as z:
         z.writestr("fixture/file.txt",b"fixture")
     app.opts.update(extract=True,delete=True)
-    review,table = checker.preferences.zip_review(app, root, checker.core.find_zips(root,set()))
+    from unittest.mock import patch
+    app.opts["root"] = str(app.store)
+    app.show(0)
+    with patch("tkinter.filedialog.askdirectory", return_value=str(fake)):
+        button(win, "Find and extract ZIPs…").invoke()
+        wait()
+    assert app.root == app.store.resolve()
+    review = win.grab_current()
+    table = next(c for c in review.winfo_children() if isinstance(c, checker.Grid))
     win.update()
     table.selection_set(next(k for k in table.keys if table.rows[k]["Recording"]=="fixture.zip"))
     button(review,"Extract selected…").invoke()

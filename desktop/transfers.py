@@ -70,7 +70,6 @@ class Queue:
         self.actions = [button(page, title, action, 14+122*i, -41, 112) for i,(title,action) in enumerate([
             ("Pause", lambda: self.pause(self.table.selection())), ("Resume", lambda: self.resume(self.table.selection())),
             ("Remove", self.remove), ("Show folder", self.open)])]
-        button(page,"Find and extract ZIPs…",self.find_zips,502,-41,174)
         self.clear = button(page, "Clear finished", self.clear_finished, -148, -41, 134)
 
     def update_hint(self):
@@ -78,12 +77,6 @@ class Queue:
         advice = ("High concurrency. Reduce to 1 file × 2 connections if transfers stall." if count>4
                   else "Start with 1 file × 2 connections. Try 2 × 2 if stable.")
         self.hint.configure(text=f"Up to {count} simultaneous connections    ·    {advice}")
-
-    def find_zips(self):
-        from preferences import zip_review
-        root, busy = self.app.root, set(self.names)
-        self.app.run("Looking for ZIPs…", lambda:core.find_zips(root,busy),
-                     lambda result:zip_review(self.app,root,result))
 
     def configure(self):
         try:

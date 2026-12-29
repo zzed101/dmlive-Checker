@@ -385,6 +385,9 @@ impl Harness {
         if tray {
             cmd.arg("/tray");
         }
+        if _name == "bulk" {
+            cmd.env("DMLIVE_TEST_ZIP_ROOT", coll.with_file_name("External"));
+        }
         let child = cmd
             .env("DMLIVE_TEST_PROFILE", std::process::id().to_string())
         .env("LOCALAPPDATA", appdata)
@@ -1727,7 +1730,7 @@ fn ui_bulk_zip_review_and_retry_all() {
             fs::write(j.target(),&data).unwrap();
             state.jobs.push(j);
         }
-        let dir=coll.join("Tour").join("Concert");
+        let dir=coll.with_file_name("External").join("Tour").join("Concert");
         fs::create_dir_all(dir.join("existing")).unwrap();
         fs::create_dir_all(dir.join(".dmlive-job.work")).unwrap();
         for name in ["existing.zip","first.zip","second.ZIP",".dmlive-job.work/partial.zip"] {
@@ -1740,6 +1743,7 @@ fn ui_bulk_zip_review_and_retry_all() {
         send_cmd(hwnd,307,0);
         assert!(wait_until(8000,||h.state().jobs.iter().all(|j|j.finished())));
         assert!(h.coll.join("paused/sample.bin").exists() && h.coll.join("failed/sample.bin").exists());
+        send_cmd(hwnd,ID_TAB_REC,0);
         send_cmd(hwnd,315,0);
         let dlg=wait_for_dialog(pid).unwrap();
         let list=need_child(dlg,957);
