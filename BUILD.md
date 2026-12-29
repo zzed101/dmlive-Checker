@@ -38,6 +38,8 @@ The script creates a Windows x64 MSI and a verified source archive under `dist`.
 
 On Linux or macOS with Python 3.11+ and Tk, run `python3 desktop/checker.py`. Use `python3 -m unittest discover -s desktop` for tests. The desktop edition shares the release version, artwork and tour data. See the [installer workflow](.github/workflows/installers.yml) for the build environments.
 
+Run the Desktop UI checks workflow manually to exercise macOS and Linux with a synthetic collection. The workflow saves window screenshots as artifacts. The desktop-ui-tests branch also publishes the captures to ui-previews. Linux requires Xvfb, ImageMagick, Tk and Pillow. macOS uses AppKit and the Xcode command line tools.
+
 ## Publishing installers
 
 Update the version in the Windows files above, `release/NOTES.md` and `release/VERSION` together. Changing the release version or notes on main builds all five packages. To test packaging without publishing, run **Build installers** from Actions and leave **Publish** off. The release job checks the filenames and version, generates SHA-256 checksums, uploads the files as a draft and publishes only after all jobs succeed. Use a new version for each release. Installers are unsigned.

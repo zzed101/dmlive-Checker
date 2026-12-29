@@ -1,5 +1,6 @@
 """Catalogue, file and update operations for the macOS and Linux edition."""
 from pathlib import Path, PurePosixPath
+import features
 import ctypes
 import os
 import re
@@ -87,7 +88,7 @@ def catalogue():
     raise ValueError("Incomplete wiki index. Keeping the last successful check.")
 
 
-def scan(root, records):
+def scan(root, records, legacy=None):
     if not root.is_dir():
         raise ValueError("Choose an available recording folder")
     found = {}
@@ -100,11 +101,16 @@ def scan(root, records):
             path = parent / d
             if d.startswith(".") or path.is_symlink():
                 dirs.remove(d)
+            elif legacy is not None and d not in stems and show_key(d):
+                legacy.append(path)
+                dirs.remove(d)
             elif d in stems:
                 dirs.remove(d)
                 found.setdefault(stems[d], []).append(path)
         for f in files:
             path = parent / f
+            if legacy is not None and f not in records and f.lower().endswith(".zip") and show_key(f[:-4]) and not path.is_symlink() and path.is_file():
+                legacy.append(path)
             if f in records and not path.is_symlink() and path.is_file() and path.stat().st_size:
                 found.setdefault(f, []).append(path)
     return found
@@ -121,6 +127,8 @@ def event(name, title):
 
 def destination(root, name, title, opts):
     tour, concert = event(name, title)
+    if opts.get("concert"):
+        concert = features.folder(opts.get("pattern"), concert)
     path = root
     for part in [opts.get("routes", {}).get(tour) if opts.get("tour") else None,
                  concert if opts.get("concert") else None]:
@@ -153,16 +161,42 @@ def move(src, dest):
         raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()), str(dest))
 
 
+def show_key(stem):
+    match = re.match(r"([a-z]{2,10}\d{4}-\d\d-\d\d)\.[^.]+\..+", stem.lower())
+    return match[1] if match else None
+
+
 def preview(root, records, opts):
-    moves, skipped = [], []
-    for name, paths in scan(root, records).items():
-        target = destination(root, name, records[name][0], opts)
+    moves, skipped, legacy = [], [], []
+    found = scan(root, records, legacy)
+    shows = {}
+    for name, row in records.items():
+        key = show_key(name[:-4])
+        tour, concert = event(name, row[0])
+        if key and concert and concert.startswith(key[-10:]):
+            shows.setdefault(key, {}).setdefault((tour, concert), name)
+    for path in legacy:
+        choices = shows.get(show_key(path.name), {})
+        if len(choices) != 1:
+            skipped.append(f"{path.name} — no unique artist and concert date")
+            continue
+        name = next(iter(choices.values()))
+        found.setdefault(name, []).append(path)
+    for name, paths in found.items():
+        try:
+            target = destination(root, name, records[name][0], opts)
+        except ValueError as exc:
+            skipped.append(f"{name} — {exc}")
+            continue
         if target == root:
             continue
         if len({p.name for p in paths}) < len(paths):
             skipped.append(name)
             continue
         for p in paths:
+            if opts.get("tour") and p.parent != root and event(name, records[name][0])[0] not in opts.get("routes", {}) and p.parent != target:
+                skipped.append(f"{p.name} — assign the tour folder first")
+                continue
             if p.parent == target:
                 continue
             dest = target / p.name
@@ -170,6 +204,7 @@ def preview(root, records, opts):
                 skipped.append(name)
                 continue
             moves.append((name, p, dest, p.lstat()))
+    moves.sort(key=lambda item: str(item[2]).casefold())
     return moves, skipped
 
 
@@ -177,7 +212,9 @@ def relocate(root, records, opts, moves):
     errors = []
     for name, src, dest, stamp in moves:
         try:
-            if (src.resolve() != src or not src.is_relative_to(root) or not os.path.samestat(src.lstat(), stamp)
+            now = src.lstat()
+            if (now.st_mtime_ns != stamp.st_mtime_ns or now.st_size != stamp.st_size
+                    or src.resolve() != src or not src.is_relative_to(root) or not os.path.samestat(src.lstat(), stamp)
                     or destination(root, name, records[name][0], opts) != dest.parent):
                 raise ValueError("Path changed during review")
             dest.parent.mkdir(exist_ok=True)
@@ -254,7 +291,7 @@ def extract(path, delete):
         path.unlink()
 
 
-def download(root, name, row, opts):
+def download(root, name, row, opts, progress=None):
     title, url, _ = row
     if filename(url) != name:
         raise ValueError("Archive name changed")
@@ -263,7 +300,10 @@ def download(root, name, row, opts):
     with staging(dir=target) as tmp:
         path = Path(tmp) / "download"
         with request(url) as src, path.open("xb") as dst:
-            shutil.copyfileobj(src, dst, 1024 * 1024)
+            while chunk := src.read(256 * 1024):
+                dst.write(chunk)
+                if progress:
+                    progress(dst.tell(), int(src.headers.get("Content-Length", 0)))
             if src.headers.get("Content-Length") and dst.tell() != int(src.headers["Content-Length"]):
                 raise ValueError("Incomplete download")
         with zipfile.ZipFile(path) as z:

@@ -73,7 +73,8 @@ def wizard(table):
         current = name
         dialogs.append((name, 50, 50, 380, height, 3 if modal else 1,
                         "[ProductName] Setup", first, default, cancel))
-        control("Heading", "Text", 18, 14, 346, 25, "{&Title}" + title)
+        control("Logo", "Icon", 14, 6, 32, 32, "AppIcon", flags=3 | 0x600000)
+        control("Heading", "Text", 54, 14, 310, 25, "{&Title}" + title)
         control("Rule", "Line", 0, height-41, 380, 1)
 
     def control(name, kind, x, y, w, h, text="", next_id="", prop="", flags=3):
@@ -143,6 +144,19 @@ def populate(db, tmp, platform, arch, size):
         path.write_bytes("".join("\t".join(map(str, row)) + "\r\n" for row in lines).encode("ascii"))
         call("DatabaseImportW", db, str(tmp), path.name)
 
+    # Windows Installer renders multi-resolution ICOs. Retain the vector
+    # original with the matching Windows resource in the package.
+    (tmp / "Binary").mkdir()
+    for name, asset in (("LogoSVG", "dm-live-logo-check.svg"), ("AppIcon", "app.ico")):
+        shutil.copyfile(ROOT / "assets" / asset, tmp / "Binary" / name)
+    # MSI takes the first ICO directory entry even when a larger size is requested.
+    icon_path = tmp / "Binary/AppIcon"
+    icon = icon_path.read_bytes()
+    end = 6 + 16 * int.from_bytes(icon[4:6], "little")
+    entries = [icon[i:i+16] for i in range(6, end, 16)]
+    entries.sort(key=lambda e: e[0] != 48)
+    icon_path.write_bytes(icon[:6] + b"".join(entries) + icon[end:])
+    table("Binary", "Name Data", "s72 v0", "Name", [("AppIcon", "AppIcon"), ("LogoSVG", "LogoSVG")])
     wizard(table)
     summary = handle("GetSummaryInformationW", db, None, 20)
     for prop, value in {2: "Installation Database", 3: APP, 4: APP, 7: platform + ";1033",
@@ -215,3 +229,4 @@ def populate(db, tmp, platform, arch, size):
 
 if __name__ == "__main__":
     build(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]))
+

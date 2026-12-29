@@ -1,4 +1,4 @@
-dmlive Checker 2.11.2   |   Windows x64, x86 and ARM64
+dmlive Checker 2.12.0   |   Windows x64, x86 and ARM64
 =====================================
 
 Getting started
@@ -78,7 +78,10 @@ it there. Keeping the ZIP is the default. Queued and paused jobs keep their dest
 Unknown or unassigned tours use the recording folder. If an assigned folder
 goes missing, correct the assignment before adding a new download. To
 organize existing recordings, use Settings > Review moves. Pause active
-downloads first. Check the paths, then choose Move all and confirm.
+downloads first. Use Ctrl+click for individual rows, Shift+click for a
+range, or Ctrl+A for all rows. Choose Move selected and check the count
+before confirming. Move all includes every eligible row. Unselected items
+stay in the list for the next batch.
 Duplicates, links and unfinished transfers are skipped. A move takes
 effect immediately, even if you later cancel Settings. Empty parent
 folders are left in place. The checker rescans after the move.
