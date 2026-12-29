@@ -1,5 +1,7 @@
 """Exercise the desktop UI in an isolated profile on a hosted runner."""
 import sys
+import tempfile
+import time
 import tkinter as tk
 from pathlib import Path
 import subprocess
@@ -21,13 +23,97 @@ def snap(window, name):
     path = out / (name + ".png")
     if sys.platform == "darwin":
         assert capture(window.title().encode(), bytes(path))
+    elif sys.platform == "win32":
+        return
     else:
         subprocess.run(["import", "-window", str(window.winfo_id()), str(path)], check=True)
     assert path.stat().st_size > 4000, path
 
 
-win = tk.Tk()
-app = checker.Checker(win, True)
-win.tk.call("after", "cancel", win.tk.call("after", "info")[0])
-snap(win, "recordings")
-app.close()
+def button(window, title):
+    def children(parent):
+        for child in parent.winfo_children():
+            yield child
+            yield from children(child)
+    return next(b for b in children(window) if isinstance(b, checker.ttk.Button) and b["text"] == title)
+
+
+def wait():
+    timeout = time.monotonic() + 10
+    while app.busy:
+        win.update()
+        assert time.monotonic() < timeout
+
+
+with checker.core.staging(tempfile.gettempdir()) as tmp:
+    win = tk.Tk()
+    errors = []
+    win.report_callback_exception = lambda *exc: errors.append(exc)
+    app = checker.Checker(win, None)
+    root = Path(tmp).resolve()
+    app.opts.update(root=str(root), concert=True, theme="Dark")
+    app.theme()
+    app.table.tag_configure("odd", background=app.stripe)
+    for date, venue in [
+        ("2024-04-08", "Lanxess-Arena, Cologne, Germany"),
+        ("2024-04-05", "Lanxess-Arena, Cologne, Germany"),
+        ("2024-04-03", "Lanxess-Arena, Cologne, Germany"),
+        ("2024-03-26", "MVM Dome, Budapest, Hungary"),
+        ("2024-03-05", "Accor Arena, Paris, France"),
+        ("2024-02-24", "O2 Arena, Prague, Czech Republic"),
+        ("2024-02-17", "Barclays Arena, Hamburg, Germany"),
+        ("2024-02-13", "Mercedes-Benz Arena, Berlin, Germany"),
+        ("2024-02-08", "Ziggo Dome, Amsterdam, The Netherlands"),
+        ("2024-02-06", "Sportpaleis, Antwerp, Belgium")]:
+        for source, suffix in enumerate(["aud.DPA4061.0.flac1644", "matrix.0.flac2496"], 1):
+            name = f"dm{date}.{suffix}.zip"
+            app.records[name] = [f"{date} {venue}/Source {source}", "", "1"]
+            if len(app.records) % 3 == 0:
+                (root / name).write_bytes(b"fixture")
+            elif len(app.records) % 3 == 1:
+                (root / name[:-4]).mkdir()
+    app.opts["unread"] = list(app.records)[:2]
+    app.opts["queue"] = [n for i,n in enumerate(app.records) if i % 3 == 1][:2]
+    app.paused.set()
+    app.found = checker.core.scan(root, app.records)
+    app.render()
+    app.mode.set("ZIP")
+    assert len(app.table.get_children()) == 6
+    app.mode.set("All packages")
+    app.query.set("Paris")
+    assert len(app.table.get_children()) == 2
+    app.query.set("")
+    app.table.selection_set(next(iter(app.records)))
+    snap(win, "recordings")
+    app.show(1)
+    snap(win, "downloads")
+    app.show(0)
+    app.settings()
+    settings = win.grab_current()
+    snap(settings, "settings")
+    settings.destroy()
+    plan = checker.core.preview(root, app.records, app.opts)
+    w, table = app.preview(plan)
+    table.selection_set(("0", "2"))
+    snap(w, "review")
+    button(w, "Move selected…").invoke()
+    win.update()
+    button(win.grab_current(), "Cancel").invoke()
+    assert all(src.exists() for _, src, _, _ in plan[0])
+    before = list(plan[0])
+    button(w, "Move selected…").invoke()
+    win.update()
+    button(win.grab_current(), "Move").invoke()
+    wait()
+    for i, (_, src, dest, _) in enumerate(before):
+        assert dest.exists() == (i in (0, 2)) and src.exists() != dest.exists()
+    assert len(table.get_children()) == len(before) - 2
+    w.destroy()
+    app.opts["theme"] = "Light"
+    app.theme()
+    app.table.tag_configure("odd", background=app.stripe)
+    app.render()
+    snap(win, "light")
+    assert not errors, errors
+    app.close()
+

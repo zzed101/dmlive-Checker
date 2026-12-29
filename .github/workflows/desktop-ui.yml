@@ -32,3 +32,24 @@ jobs:
           name: screenshots-${{ runner.os }}
           path: screenshots/*.png
           if-no-files-found: error
+  previews:
+    needs: desktop
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/desktop-ui-tests'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: previews
+      - name: Save window captures for the project documentation
+        run: |
+          set -eu
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin ui-previews
+          git switch -c ui-previews FETCH_HEAD
+          git add -- previews/screenshots-{Linux,macOS}/{recordings,downloads,settings,review,light}.png
+          git diff --cached --quiet || git commit -m "Capture Tk windows from ${GITHUB_SHA}"
+          git push origin HEAD:ui-previews
