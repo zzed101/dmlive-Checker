@@ -170,3 +170,14 @@ class Collection(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     preferences.set_login(path, False)
                 self.assertEqual(path.read_bytes(),b"custom")
+
+    def test_export_images(self):
+        import reader
+        pics = [("https://dmlive.wiki/a/sample.png", b"first"),
+                ("https://dmlive.wiki/b/sample.png", b"second")]
+        reader.export_images(self.root, pics)
+        self.assertEqual((self.root/"01 - sample.png").read_bytes(), b"first")
+        self.assertEqual((self.root/"02 - sample.png").read_bytes(), b"second")
+        with self.assertRaises(FileExistsError):
+            reader.export_images(self.root, pics[::-1])
+        self.assertEqual((self.root/"01 - sample.png").read_bytes(), b"first")

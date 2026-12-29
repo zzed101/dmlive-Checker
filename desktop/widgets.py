@@ -92,6 +92,24 @@ def place(widget, x, y, width, height=28):
     return widget
 
 
+def switch_page(pages, target):
+    """Keep the views mapped. Aqua Tk can leave blank controls after remapping."""
+    def tab_order(parent, active):
+        for child in parent.winfo_children():
+            if isinstance(child, tk.Toplevel):
+                continue
+            if isinstance(child, (Button, tk.Canvas, ttk.Entry, ttk.Spinbox, tk.Text, ttk.Scrollbar)):
+                if not hasattr(child, "_takefocus"):
+                    child._takefocus = child.cget("takefocus")
+                enabled = int(child.enabled) if isinstance(child, Button) else child._takefocus
+                child.configure(takefocus=enabled if active else 0)
+                child._inactive = not active
+            tab_order(child, active)
+    for page in pages:
+        tab_order(page, page == target)
+    target.lift()
+
+
 def label(parent, text, x, y, width, kind="ink", height=22, anchor="w"):
     opts = {"textvariable": text} if isinstance(text, tk.Variable) else {"text": text}
     if kind == "bold":
@@ -145,7 +163,7 @@ class Button(tk.Canvas):
     def change(self, **kw):
         if any(getattr(self, k) != v for k, v in kw.items()):
             self.__dict__.update(kw)
-            self.configure(takefocus=int(self.enabled))
+            self.configure(takefocus=int(self.enabled and not getattr(self,"_inactive",False)))
             self.paint()
 
     def activate(self, _):
@@ -266,7 +284,7 @@ def popup(owner, items, x, y, width=0, current=0):
     top.overrideredirect(True)
     is_combo = bool(width)
     width = width or max(156, max(p.regular.measure(s) for s, _ in items)+46)
-    h = min(12 if is_combo else 24, len(items))*22
+    visible = min(12 if is_combo else 24, len(items))
     box = tk.Listbox(top, bg=p.paper if is_combo else p.surface, fg=p.ink, borderwidth=0,
                      highlightthickness=0, font=p.regular, activestyle="none", exportselection=False,
                      selectbackground=p.select, selectforeground=p.ink, selectborderwidth=2)
@@ -276,7 +294,9 @@ def popup(owner, items, x, y, width=0, current=0):
         box.insert("end", " "+s)
         if not action:
             box.itemconfigure(i, foreground=p.disabled)
-    scroll = len(items) > (12 if is_combo else 24)
+    box.configure(height=visible)
+    h = box.winfo_reqheight()
+    scroll = len(items) > visible
     if scroll:
         bar = ttk.Scrollbar(top, command=box.yview)
         box.configure(yscrollcommand=bar.set)
@@ -305,6 +325,8 @@ def popup(owner, items, x, y, width=0, current=0):
         return "break"
 
     def pick(e):
+        if not (0 <= e.x < box.winfo_width() and 0 <= e.y < box.winfo_height()):
+            return close()
         idx = box.nearest(e.y)
         return close(items[idx][1])
 

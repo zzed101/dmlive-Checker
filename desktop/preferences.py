@@ -11,7 +11,7 @@ from tkinter import ttk, filedialog
 import webbrowser
 import features
 import library_core as core
-from widgets import button, check, entry, label, place, rule, spinner, Combo, Grid, MAC
+from widgets import button, check, entry, label, place, rule, spinner, Combo, Grid, MAC, switch_page
 
 EXAMPLES = ["1988-06-18 Rose Bowl, Pasadena, CA, USA",
             "2024-04-08 Lanxess-Arena, Cologne, Germany",
@@ -180,11 +180,11 @@ def settings(app):
     label(page, "Theme", 18, 471, 105, "bold")
     Combo(page, mode, ["System","Light","Dark"], lambda: app.theme(mode.get()), 133, 471, 165)
     def show(target):
-        for frame in (page,about,storage):
-            if frame != target:
-                frame.place_forget()
-        place(target, 0, 0, 0, 0)
-        target.lift()
+        switch_page((page, about, storage), target)
+        if target != page:
+            next(b for b in target.winfo_children() if getattr(b, "caption", "") == "Back").focus_set()
+        else:
+            page.focus_set()
         if target == storage:
             refresh()
     for i,(title,fn) in enumerate([("About",lambda:show(about)),("Storage",lambda:show(storage)),
@@ -347,7 +347,8 @@ def storage_page(app,page):
         rows.append(label(page,"",289,84+30*i,185,"bold",anchor="e"))
     rule(page,244)
     label(page,"Free up disk space",20,258,456,"bold")
-    label(page,"Compact the database to remove unused images and reclaim disk space.",20,286,456,"muted")
+    label(page,"The Reader reuses empty space. Compact the database to",20,286,456,"muted")
+    label(page,"remove unused images and free up space on disk.",20,306,456,"muted")
     def refresh(compact=False):
         try:
             stats = storage_info(app, compact)
@@ -357,7 +358,13 @@ def storage_page(app,page):
         for i,v in enumerate(stats):
             rows[i].configure(text=features.size(v) if i in (2,4) else str(v))
         clean.change(enabled=bool(stats[3] or stats[4]))
-    clean = button(page,"Compact database",lambda:refresh(True),20,343,146)
+    def confirm():
+        dialog = app.dialog("Compact database", width=460, height=154)
+        label(dialog, "Remove unused images and reclaim space?", 20, 15, 420, "bold")
+        label(dialog, "Saved pages and their images will stay available.", 20, 50, 420)
+        button(dialog,"Compact",lambda:(dialog.destroy(),refresh(True)),192,106,120,"primary")
+        button(dialog,"Cancel",dialog.destroy,320,106,120).focus_set()
+    clean = button(page,"Compact database…",confirm,20,343,146)
     button(page,"Refresh",refresh,175,343,146)
     button(page,"Open app data folder",lambda:app.open_path(app.store),330,343,146)
     return refresh
@@ -395,9 +402,13 @@ def report(app):
 
 def text_box(w, x,y,width,height):
     p = w._root().skin
-    return place(tk.Text(w, font=p.regular, background=p.paper, foreground=p.ink, padx=10, pady=4,
+    box = place(tk.Text(w, font=p.regular, background=p.paper, foreground=p.ink, padx=10, pady=4,
                          highlightbackground=p.edge, highlightcolor=p.edge, highlightthickness=1,
-                         borderwidth=0, wrap="word", state="disabled"),x,y,width,height)
+                         borderwidth=0, wrap="word", state="disabled"),x,y,width-14,height)
+    scroll = ttk.Scrollbar(w, command=box.yview)
+    place(scroll, x+width-14, y, 14, height)
+    box.configure(yscrollcommand=scroll.set)
+    return box
 
 
 def put(box,text):
@@ -443,7 +454,9 @@ def review(app, result, options):
             rows[str(i)] = {"Type":kind, "Recording":src.name,
                             "Current folder":str(src.parent.relative_to(app.root)) if src.parent != app.root else "Recording folder",
                             "Destination / reason":"+  "+str(dst.parent.relative_to(src.parent)) if child else str(dst.parent.relative_to(app.root))}
-        heading.configure(text=f"{message}{len(moves)} to move    ·    {len(skipped)} skipped     ·     {app.root}")
+        items = "item" if len(moves) == 1 else "items"
+        issues = "issue" if len(skipped) == 1 else "issues"
+        heading.configure(text=f"{message}{len(moves)} {items} to move    ·    {len(skipped)} {issues}     ·     {app.root}")
         key = "Command" if MAC else "Ctrl"
         note.configure(text=f"Use {key} or Shift to select multiple rows. A + marks a subfolder inside the current folder."
                        if moves else "Only skipped items remain." if skipped else "No moves remaining.")

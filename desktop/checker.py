@@ -16,7 +16,7 @@ import reader
 import library_core as core
 import preferences
 import transfers
-from widgets import Style, Grid, Combo, MOD, MAC, button, label, rule, place, entry, popup
+from widgets import Style, Grid, Combo, MOD, MAC, button, label, rule, place, entry, popup, switch_page
 
 APP = "dmlive Checker"
 HOME = Path.home()
@@ -118,9 +118,7 @@ class Checker:
 
     def show(self, index):
         self.current = index
-        self.pages[1-index].place_forget()
-        place(self.pages[index], 0, 49, 0, -79)
-        self.pages[index].lift()
+        switch_page(self.pages, self.pages[index])
         for i, tab in enumerate(self.tabs):
             tab.change(active=i == index)
         if hasattr(self, "table"):

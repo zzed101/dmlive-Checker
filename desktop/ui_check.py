@@ -126,8 +126,9 @@ with checker.core.staging(tempfile.gettempdir()) as tmp:
     for caption, name in [("About","about"),("Storage","storage")]:
         button(settings, caption).invoke()
         snap(settings, name)
-        button(next(p for p in settings.winfo_children() if p.winfo_ismapped() and p.winfo_children() and any(
-            isinstance(child,Button) and child.caption=="Back" for child in p.winfo_children())), "Back").invoke()
+        back = button(settings.winfo_children()[-1], "Back")
+        back.invoke()
+        win.update()
     for caption, name in [("Manage tour folders…","tours"),("Folder naming…","naming")]:
         button(settings,caption).invoke()
         win.update()
@@ -189,6 +190,7 @@ with checker.core.staging(tempfile.gettempdir()) as tmp:
     snap(w, "review")
     button(w, "Move selected…").invoke()
     win.update()
+    snap(win.grab_current(),"confirm")
     button(win.grab_current(), "Cancel").invoke()
     assert all(src.exists() for _, src, _, _ in plan[0])
     before = list(plan[0])
@@ -199,7 +201,11 @@ with checker.core.staging(tempfile.gettempdir()) as tmp:
     for i, (_, src, dest, _) in enumerate(before):
         assert dest.exists() == (i in (0, 2)) and src.exists() != dest.exists()
     assert len(table.get_children()) == len(before) - 2
+    snap(w,"remaining")
     w.destroy()
+    checker.preferences.report(app)
+    snap(win.grab_current(),"status")
+    win.grab_current().destroy()
     app.opts["theme"] = "Light"
     app.theme()
     app.render()

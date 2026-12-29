@@ -148,6 +148,7 @@ class Gallery(tk.Canvas):
         self.configure(background=self.skin.paper)
         self.toggle = toggle
         self.picture = None
+        self.dragged = True
         self.bind("<Configure>", self.fit)
         self.bind("<ButtonPress-1>", self.press)
         self.bind("<B1-Motion>", self.drag)
@@ -173,6 +174,7 @@ class Gallery(tk.Canvas):
     def draw(self):
         self.delete("all")
         if not self.picture:
+            self.view = None
             self.create_text(self.x, self.y, text="Preview unavailable", fill=self.skin.muted)
             return
         from fractions import Fraction
@@ -209,6 +211,23 @@ class Gallery(tk.Canvas):
     def release(self, e):
         if not self.dragged:
             self.toggle()
+        self.dragged = True
+
+
+def image_files(images):
+    for n, (src, blob) in enumerate(images, 1):
+        yield f"{n:02d} - {Path(urlsplit(src).path).name}", blob
+
+
+def export_images(folder, images):
+    # Avoid overwriting a previous export, including on case-insensitive volumes.
+    targets = [(folder / name, blob) for name, blob in image_files(images)]
+    for path, _ in targets:
+        if path.exists() or path.is_symlink():
+            raise FileExistsError(f"{path.name} already exists. Choose another folder.")
+    for path, blob in targets:
+        with path.open("xb") as file:
+            file.write(blob)
 
 
 def show(app, article):
@@ -291,7 +310,7 @@ def show(app, article):
             tab.change(active=i == which)
         panel = panels[which]
         sections.clear()
-        sections["Top of page"] = "1.0"
+        sections["On this page"] = "1.0"
         text.configure(state="normal")
         text.delete("1.0", "end")
         text.insert("end", title(row, which) + "\n", "title")
@@ -348,7 +367,10 @@ def show(app, article):
             name = Path(urlsplit(images[index][0]).path).name
         else:
             name += ".md" if kind == "text" else ".zip"
-        dest = filedialog.asksaveasfilename(parent=win, initialfile=name, defaultextension=Path(name).suffix)
+        if kind == "folder":
+            dest = filedialog.askdirectory(parent=win, title="Save all images in this folder")
+        else:
+            dest = filedialog.asksaveasfilename(parent=win, initialfile=name, defaultextension=Path(name).suffix)
         if not dest:
             return
         try:
@@ -356,20 +378,23 @@ def show(app, article):
                 Path(dest).write_text(markdown(), "utf8")
             elif kind == "image":
                 Path(dest).write_bytes(images[index][1])
+            elif kind == "folder":
+                export_images(Path(dest), images)
             else:
                 with ZipFile(dest, "w") as archive:
-                    for n, (src, blob) in enumerate(images, 1):
-                        archive.writestr(f"{n:02d} - {Path(urlsplit(src).path).name}", blob)
+                    for filename, blob in image_files(images):
+                        archive.writestr(filename, blob)
             status.set("Saved " + Path(dest).name)
         except OSError as exc:
             app.info(str(exc))
 
     def menu():
         has_images = panels[active]["images"]
-        items = [("Save Markdown…", lambda: save("text")),
-                 ("Save image…", (lambda: save("image")) if has_images else None),
-                 ("Save all images as ZIP…", (lambda: save("all")) if has_images else None)]
-        popup(win, items, save_btn.winfo_rootx(), save_btn.winfo_rooty()-72)
+        items = [("Save image…", (lambda: save("image")) if has_images else None),
+                 ("Save all images as ZIP…", (lambda: save("all")) if has_images else None),
+                 ("Save all images to folder…", (lambda: save("folder")) if has_images else None),
+                 ("", None), ("Save Markdown…", lambda: save("text"))]
+        popup(win, items, save_btn.winfo_rootx(), save_btn.winfo_rooty()-116)
 
     def copy():
         app.copy(markdown())

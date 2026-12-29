@@ -60,6 +60,6 @@ jobs:
           git switch -c ui-previews FETCH_HEAD
           mkdir -p previews
           cp -R "$RUNNER_TEMP/captures/." previews/
-          git add -- previews/screenshots-{Linux,macOS}/{recordings,downloads,settings,review,light,filters,about,storage,naming,tours,add,reader}.png
+          git add -- previews/screenshots-{Linux,macOS}/{recordings,downloads,settings,review,light,filters,about,storage,naming,tours,add,reader,confirm,remaining,status}.png
           git diff --cached --quiet || git commit -m "Capture Tk windows from ${GITHUB_SHA}"
           git push origin HEAD:ui-previews
