@@ -45,18 +45,21 @@ These installers are unsigned. Windows or macOS may display a publisher warning 
 
 ### Platform differences
 
-All editions support multi-selection, search, filters, a download queue, verified extraction, concert naming patterns, tour assignments and the Reader. Each edition keeps its own settings.
+Recordings, Downloads, Settings and the Reader follow the same layout on all three platforms. Each installation keeps its own settings.
 
-**Windows** adds tray notifications, parallel transfers, recovery of partial downloads, additional technical columns and automatic synchronization of the offline library.
+| Feature | Windows | macOS and Linux |
+| --- | --- | --- |
+| Background checks | Runs in the tray with notifications | Runs while the app is open or minimized, with status messages and a sound |
+| Unfinished downloads | Can resume partial files when the server supports it | Pause and resume during a session. After quitting, resume the saved queue to restart unfinished files. |
+| Offline Reader | Syncs pages and images automatically | Saves pages and supported images as you open them |
+| Technical details | Combines wiki metadata and local information | Uses package names, completed transfers and local files. More fields may be unknown. |
 
-**macOS and Linux** download one recording at a time. Pause and resume while the app is running. If you quit, the queue is saved and unfinished files restart from the beginning. Open a Reader article once to save it for offline use.
-
-[macOS screenshots](https://github.com/zzed101/dmlive-Checker/tree/707808bd98f8858b7229911a01e3324144f6e87f/previews/screenshots-macOS) · [Linux screenshots](https://github.com/zzed101/dmlive-Checker/tree/707808bd98f8858b7229911a01e3324144f6e87f/previews/screenshots-Linux)
+[macOS screenshots](https://github.com/zzed101/dmlive-Checker/tree/e0d8486aec2f1a223bbd0d4f193f1f8d62ae5795/previews/screenshots-macOS) · [Linux screenshots](https://github.com/zzed101/dmlive-Checker/tree/e0d8486aec2f1a223bbd0d4f193f1f8d62ae5795/previews/screenshots-Linux)
 
 ### First check
 
 1. Choose the top folder of your collection. The scan includes its subfolders. An empty folder works too.
-2. On Windows, choose **Save & scan**. The first check also caches articles and illustrations for offline reading. This can take time and use substantial bandwidth. Click the status line to see progress.
+2. Save Settings to start the first check. On Windows, this also caches articles and illustrations for offline reading. This can take time and use substantial bandwidth. Click the status line to see progress.
 3. Choose **Missing**, search for a date or venue and select the sources you want. Click **Download**. A catalogue check never downloads recording ZIPs automatically.
 4. Use **Rescan folder** after adding or moving files outside the app. **Check now** also refreshes the wiki catalogue.
 
@@ -64,35 +67,33 @@ The checker recognizes a ZIP by its original filename. For an extracted copy, ke
 
 ## Find a recording
 
-Try **Missing → Filters → Audience** and select a tour. Type a city in the search bar. On macOS and Linux use **Apply** to confirm filter choices or **Reset** to clear them.
+Try **Missing → Filters → Audience** and select a tour. Type a city in the search bar. Change any filter to update the results. **Clear filters** resets the advanced choices.
 
-Right-click a heading to choose columns. Drag headings to reorder, drag dividers to resize and click a heading to sort. The app remembers your Recordings layout. Windows also saves your Downloads layout.
+Right-click a heading to choose columns. Drag headings to reorder, drag dividers to resize and click a heading to sort. The app remembers the layout on both tabs.
 
-- **File format** and **Codec** describe the distributed files. On Windows, **Source format** describes the original medium when known. **Quality** summarizes available resolution or bitrate information.
+- **File format** and **Codec** describe the distributed files. **Source format** describes the original medium when known. **Quality** summarizes available resolution or bitrate information.
 - **No tour** covers standalone releases such as demo tapes. **Unknown** means there was insufficient information to assign a tour.
-- On Windows, **Zipped size** uses the wiki listing. An extracted folder provides the local unzipped size when available. Treat estimates as guides.
+- On Windows, **Zipped size** uses the wiki listing. An extracted folder provides the local unzipped size when available. Treat estimates as guides. On macOS and Linux, the ZIP size comes from completed transfers with a known total. Showing **Unzipped size** starts a local check of the extracted folder or ZIP directory.
 
 ## Download and extract
 
 By default the ZIP stays intact. Enable **Extract downloads** for automatic extraction. This also makes **Delete ZIP after extraction** available. Deletion is off by default. When enabled, the app reads the finished files back and compares every file’s size and CRC-32 with the archive before removing it. Failed verification leaves the ZIP in place.
 
-On Windows, set the number of simultaneous files and connections on **Downloads**. Pause and resume there. Resuming from a partial file requires server support. Settings for new jobs do not silently change queued destinations. **Add link…** accepts a wiki source page or a direct ZIP URL. Only queue files you have permission to download.
+Set simultaneous files and connections per file on **Downloads**. Pause, resume or remove selected jobs there. On macOS and Linux, a new transfer can use up to four connections when the server supports ranges and supplies a strong file identifier. Smaller ZIPs and other servers use a single connection.
 
-On macOS and Linux, **Add link…** accepts a direct DM Live ZIP URL. Select a row on **Downloads** and choose **Remove selected** to stop a transfer or remove a waiting item.
+**Add link…** accepts a direct DM Live ZIP URL. A recording page lets you choose sources. On macOS and Linux the page must already be indexed. Only queue files you have permission to download.
 
 ## Organize by tour and concert
 
-Open **Settings → Manage tour folders…** on Windows. Review the suggested matches or double-click a tour to assign an existing subfolder. Enable **Automatically move release to tour folder** to use those assignments for new downloads. Unassigned tours use the recording folder.
-
-On macOS and Linux, open **Settings** and choose **Find folders** or select a tour and click **Choose folder…**. Save your assignments before reviewing moves.
+Open **Settings → Manage tour folders…**. Review the suggested matches or double-click a tour to assign an existing subfolder. Enable **Automatically move release to tour folder** to use those assignments for new downloads. Unassigned tours use the recording folder.
 
 **Use concert folders** groups sources by show. It works independently or inside assigned tours. The ZIP goes into its final location before extraction. For example, two Rose Bowl sources can share the folder `1988-06-18 Rose Bowl, Pasadena, CA, USA`.
 
-On Windows, **Folder naming…** previews your own pattern. On other platforms edit **Concert folder pattern** in Settings. Try `[%date%] %CITY%{, %state%} - %venue%` for a bracketed date and uppercase city. Braces omit a segment when its field is empty.
+**Folder naming…** previews your own pattern. Try `[%date%] %CITY%{, %state%} - %venue%` for a bracketed date and uppercase city. Braces omit a segment when its field is empty.
 
 ### Move existing recordings
 
-When transfers finish, open **Settings → Review moves…** on Windows or **Review moves…** on macOS and Linux. Compare the current and proposed paths. Use Ctrl-click (Command-click on Mac) for individual rows or Shift-click for a range. Choose **Move selected…** and check the count before confirming. **Move all…** includes every eligible row, including those outside the selection.
+When transfers finish, open **Settings → Review moves…**. Compare the current and proposed paths. Use Ctrl-click (Command-click on Mac) for individual rows or Shift-click for a range. Choose **Move selected…** and check the count before confirming. **Move all…** includes every eligible row, including those outside the selection.
 
 The app skips duplicates and never replaces an existing item. Confirmed moves take effect immediately, even if you later cancel Settings. Empty parent folders stay in place.
 
@@ -100,15 +101,15 @@ The app skips duplicates and never replaces an existing item. Confirmed moves ta
 
 ## Offline Reader
 
-Right-click a recording and choose **Read recording info** for that source or **Read concert info** for its parent show. On macOS and Linux, the Reader caches the article and supported wiki images on first use. Choose **Refresh** to request the latest revision. Click an image to enlarge or save it, or use **Save Markdown…** for the article.
+Right-click a recording and choose **Read recording info** for that source or **Read concert info** for its parent show. Switch between **Recording** and **Concert** without closing the Reader. Use **On this page** to jump to a section. Click a picture to enlarge it, scroll to zoom and drag to pan. **Save** exports one picture, a ZIP, all images to a folder or the article as Markdown.
 
-**Windows** lets you switch between pages, browse the gallery, zoom with the wheel and drag to pan. Save a picture, export all images or save the article as Markdown. Open the original page for embedded media and full credits.
+On macOS and Linux, open an article once to save it and its available images for offline use. **Refresh** checks for a newer revision. Use **Open in browser** for embedded media and full credits.
 
 The Windows Reader stores pages and shared images locally and checks for revisions. Click the status line for pending pages and failures. **Settings → Storage** shows disk usage and lets you compact the database. Closing the main window keeps the app in the tray. Choose **Exit** from the tray menu before backing up `%LOCALAPPDATA%\dmlive Checker`.
 
 ## Software updates
 
-Open **Settings → About → Check for updates**. Automatic software checks use GitHub’s latest stable release at startup and daily. Turn them off in About on Windows or Settings on the desktop edition.
+Open **Settings → About → Check for updates**. Automatic software checks use GitHub’s latest stable release at startup and daily. Clear **Automatically check for updates** in About to turn them off.
 
 - **Update** downloads the Windows MSI for your architecture, checks it against the release checksum and asks before closing the app. On macOS and Linux it opens the release for manual installation.
 - **Skip this version** suppresses automatic reminders for that release. A manual check still finds it.

@@ -8,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog
+from zipfile import ZipFile
+from widgets import button, Combo, label, place, popup, rule
 from urllib.parse import quote, urlencode, urljoin, urlsplit
 import webbrowser
 import library_core as core
@@ -139,72 +141,269 @@ def photo(blob):
     return tk.PhotoImage(data=blob)
 
 
-def show(app, article):
-    row, concert, body, images = article
-    heading = title(row, concert)
-    w = app.dialog("Concert info" if concert else "Recording info")
-    w.geometry("780x610")
-    actions = ttk.Frame(w)
-    actions.pack(side="bottom", fill="x", pady=(10, 0))
+class Gallery(tk.Canvas):
+    def __init__(self, owner, toggle):
+        super().__init__(owner, highlightthickness=0, borderwidth=0, cursor="hand2", takefocus=True)
+        self.skin = self._root().skin
+        self.configure(background=self.skin.paper)
+        self.toggle = toggle
+        self.picture = None
+        self.dragged = True
+        self.bind("<Configure>", self.fit)
+        self.bind("<ButtonPress-1>", self.press)
+        self.bind("<B1-Motion>", self.drag)
+        self.bind("<ButtonRelease-1>", self.release)
+        self.bind("<Return>", lambda _: toggle())
+        for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.bind(event, self.wheel)
 
-    def export():
-        path = filedialog.asksaveasfilename(parent=w, defaultextension=".md", initialfile=heading.replace("/", " - ") + ".md")
-        if path:
-            Path(path).write_text(f"# {heading}\n\n{body}\n\n{url(row, concert)}\n", "utf8")
-
-    def refresh():
-        w.destroy()
-        app.read_by_row(row, concert, True)
-
-    for label, fn in [("Save Markdown…", export), ("Open page", lambda: webbrowser.open(url(row, concert))),
-                      ("Refresh", refresh), ("Close", w.destroy)]:
-        ttk.Button(actions, text=label, command=fn).pack(side="left", padx=4)
-    text = tk.Text(w, wrap="word", padx=20, pady=16, background=app.paper, foreground=app.ink,
-                   font=("Helvetica", 12), relief="flat", spacing2=3)
-    bar = ttk.Scrollbar(w, command=text.yview)
-    text.configure(yscrollcommand=bar.set)
-    bar.pack(side="right", fill="y")
-    text.pack(fill="both", expand=True)
-    text.tag_configure("title", font=("Helvetica", 17, "bold"), spacing3=14)
-    text.tag_configure("heading", font=("Helvetica", 14, "bold"), spacing1=10, spacing3=8)
-    text.insert("end", heading + "\n", "title")
-    text.photos = []
-
-    def display(i=0):
-        if not w.winfo_exists():
-            return
-        if i >= len(images):
-            return
-        src, blob = images[i]
+    def display(self, blob):
         try:
-            pic = photo(blob)
-            scale = max(1, (pic.width()+169)//170, (pic.height()+130)//131)
-            thumb = pic.subsample(scale)
-            text.photos.append(thumb)
-            def enlarge():
-                dialog = app.dialog("Image", w)
-                def save():
-                    path = filedialog.asksaveasfilename(parent=dialog, initialfile=Path(urlsplit(src).path).name)
-                    if path:
-                        Path(path).write_bytes(blob)
-                ttk.Button(dialog, text="Save image…", command=save).pack(side="bottom", pady=6)
-                ttk.Label(dialog, image=pic).pack()
-            button = ttk.Button(text, image=thumb, command=enlarge)
-            text.configure(state="normal")
-            text.window_create("gallery", window=button, padx=4, pady=5)
-            text.configure(state="disabled")
+            self.picture = photo(blob)
         except (OSError, ImportError, tk.TclError, subprocess.SubprocessError, ValueError):
-            pass
-        w.after(10, display, i+1)
-    text.mark_set("gallery", "end-1c")
-    text.mark_gravity("gallery", "left")
-    if images:
-        text.insert("end", "\n\n")
-    for line in body.split("\n\n"):
-        if line.startswith("## "):
-            text.insert("end", line[3:] + "\n", "heading")
-        else:
-            text.insert("end", line + "\n\n")
-    text.configure(state="disabled")
-    w.after_idle(display)
+            self.picture = None
+        self.fit()
 
+    def fit(self, *_):
+        self.x, self.y = self.winfo_width()//2, self.winfo_height()//2
+        if self.picture:
+            self.scale = min(1, max(1, self.x*2-12)/self.picture.width(),
+                             max(1, self.y*2-12)/self.picture.height())
+        self.draw()
+
+    def draw(self):
+        self.delete("all")
+        if not self.picture:
+            self.view = None
+            self.create_text(self.x, self.y, text="Preview unavailable", fill=self.skin.muted)
+            return
+        from fractions import Fraction
+        ratio = Fraction(max(1/128, self.scale)).limit_denominator(max(8, round(1/self.scale)))
+        self.view = tk.PhotoImage()
+        self.tk.call(self.view, "copy", self.picture, "-subsample", ratio.denominator,
+                     "-zoom", ratio.numerator)
+        self.create_image(self.x, self.y, image=self.view, tags="photo")
+
+    def wheel(self, e):
+        if self.picture:
+            target = self.scale * (1.25 if e.delta > 0 or e.num == 4 else .8)
+            scale = min(4, 3072/max(self.picture.width(),self.picture.height()), max(.05, target))
+            self.x = e.x + (self.x-e.x)*scale/self.scale
+            self.y = e.y + (self.y-e.y)*scale/self.scale
+            self.scale = scale
+            self.draw()
+        return "break"
+
+    def press(self, e):
+        self.start = (e.x, e.y, self.x, self.y)
+        self.dragged = False
+
+    def drag(self, e):
+        x, y, cx, cy = self.start
+        if abs(e.x-x)+abs(e.y-y) > 3:
+            self.dragged = True
+        if self.dragged and self.picture:
+            dx, dy = self.view.width()/2, self.view.height()/2
+            self.x = max(12-dx, min(self.winfo_width()+dx-12, cx+e.x-x))
+            self.y = max(12-dy, min(self.winfo_height()+dy-12, cy+e.y-y))
+            self.coords("photo", self.x, self.y)
+
+    def release(self, e):
+        if not self.dragged:
+            self.toggle()
+        self.dragged = True
+
+
+def image_files(images):
+    for n, (src, blob) in enumerate(images, 1):
+        yield f"{n:02d} - {Path(urlsplit(src).path).name}", blob
+
+
+def export_images(folder, images):
+    # Avoid overwriting a previous export, including on case-insensitive volumes.
+    targets = [(folder / name, blob) for name, blob in image_files(images)]
+    for path, _ in targets:
+        if path.exists() or path.is_symlink():
+            raise FileExistsError(f"{path.name} already exists. Choose another folder.")
+    for path, blob in targets:
+        with path.open("xb") as file:
+            file.write(blob)
+
+
+def show(app, article):
+    win = app.dialog("Reader", width=1000, height=650, resize=True)
+    win.minsize(720, 425)
+    panels = {}
+    zoomed = False
+    active = article[1]
+    row = article[0]
+    skin = app.skin
+    status, selection = tk.StringVar(), tk.StringVar()
+    tabs = [button(win, caption, lambda i=i: load(i), 12+124*i, 0, 124, "tab", 44)
+            for i, caption in enumerate(("Recording", "Concert"))]
+    rule(win, 44, 0)
+    button(win, "Open in browser", lambda: webbrowser.open(url(row, active)), -158, 8, 144)
+    label(win, status, 12, -38, -502, "muted", 26)
+    text = tk.Text(win, wrap="word", padx=20, pady=14, background=skin.paper, foreground=skin.ink,
+                   selectbackground=skin.select, selectforeground=skin.ink, highlightthickness=0,
+                   font=(skin.regular.actual("family"), -14), relief="flat", spacing2=4)
+    bar = ttk.Scrollbar(win, command=text.yview)
+    text.configure(yscrollcommand=bar.set)
+    text.tag_configure("title", font=(skin.regular.actual("family"), -21, "bold"), spacing3=14)
+    text.tag_configure("heading", font=(skin.regular.actual("family"), -16, "bold"),
+                       foreground=skin.blue, spacing1=10, spacing3=8)
+    sections = {}
+    combo = Combo(win, selection, [], lambda: text.yview(sections[selection.get()]), 272, 10, 186)
+
+    def toggle():
+        nonlocal zoomed
+        zoomed = not zoomed
+        layout()
+    gallery = Gallery(win, toggle)
+    prev = button(win, "Previous", lambda: change(-1), 0, 0, 100)
+    nxt = button(win, "Next", lambda: change(1), 0, 0, 100)
+
+    def layout(event=None):
+        if (event and event.widget != win) or active not in panels:
+            return
+        width, height = win.winfo_width(), win.winfo_height()
+        count = len(panels[active]["images"])
+        rail = width-24 if zoomed else min(450, max(210, int(width*.34)))
+        left = width-rail-12
+        if count:
+            place(gallery, left, 50, rail, height-100-(36 if count>1 else 0))
+        else:
+            gallery.place_forget()
+        if count > 1:
+            half = (rail-8)//2
+            place(prev, left, -78, half)
+            place(nxt, left+half+8, -78, rail-half-8)
+        else:
+            prev.place_forget()
+            nxt.place_forget()
+        if not zoomed:
+            end = left-12 if count else width-12
+            place(text, 12, 50, end-26, height-100)
+            place(bar, end-14, 50, 14, height-100)
+        else:
+            text.place_forget()
+            bar.place_forget()
+        if not zoomed and len(sections)>1:
+            place(combo, 272, 10, 186, 25)
+        else:
+            combo.place_forget()
+
+    def change(delta):
+        panel = panels[active]
+        images = panel["images"]
+        if images:
+            panel["index"] = index = (panel["index"]+delta) % len(images)
+            gallery.display(images[index][1])
+            status.set(f"Saved copy    ·    Image {index+1} of {len(images)}    ·    Click to resize, scroll to zoom")
+        else:
+            status.set("Saved copy")
+
+    def render(which):
+        nonlocal active, zoomed
+        active, zoomed = which, False
+        for i, tab in enumerate(tabs):
+            tab.change(active=i == which)
+        panel = panels[which]
+        sections.clear()
+        sections["On this page"] = "1.0"
+        text.configure(state="normal")
+        text.delete("1.0", "end")
+        text.insert("end", title(row, which) + "\n", "title")
+        for line in panel["body"].split("\n\n"):
+            if line.startswith("## "):
+                sections.setdefault(line[3:], text.index("end-1c"))
+                text.insert("end", line[3:] + "\n", "heading")
+            else:
+                text.insert("end", line + "\n\n")
+        text.configure(state="disabled")
+        combo.values = list(sections)
+        selection.set(combo.values[0])
+        layout()
+        text.yview_moveto(panel["offset"])
+        change(0)
+
+    def accept(doc):
+        if win.winfo_exists():
+            _, which, body, images = doc
+            old = panels.get(which, {})
+            panels[which] = dict(body=body, images=images, index=old.get("index",0), offset=old.get("offset",0))
+            render(which)
+
+    def load(which, force=False):
+        if app.busy:
+            return
+        panels[active]["offset"] = text.yview()[0]
+        if which in panels and not force:
+            render(which)
+        else:
+            status.set("Opening article…")
+            def work():
+                try:
+                    return fetch(app.store, row, which, force)
+                except Exception as exc:
+                    return exc
+            def ready(result):
+                if not win.winfo_exists():
+                    return
+                if isinstance(result, Exception):
+                    status.set("Could not load this page. Showing the saved copy.")
+                    app.info(str(result))
+                else:
+                    accept(result)
+            app.run("Opening article…", work, ready)
+
+    def markdown():
+        return f"# {title(row, active)}\n\n{panels[active]['body']}\n\n{url(row, active)}\n"
+
+    def save(kind):
+        images, index = panels[active]["images"], panels[active]["index"]
+        name = title(row, active).replace("/", " - ")
+        if kind == "image":
+            name = Path(urlsplit(images[index][0]).path).name
+        else:
+            name += ".md" if kind == "text" else ".zip"
+        if kind == "folder":
+            dest = filedialog.askdirectory(parent=win, title="Save all images in this folder")
+        else:
+            dest = filedialog.asksaveasfilename(parent=win, initialfile=name, defaultextension=Path(name).suffix)
+        if not dest:
+            return
+        try:
+            if kind == "text":
+                Path(dest).write_text(markdown(), "utf8")
+            elif kind == "image":
+                Path(dest).write_bytes(images[index][1])
+            elif kind == "folder":
+                export_images(Path(dest), images)
+            else:
+                with ZipFile(dest, "w") as archive:
+                    for filename, blob in image_files(images):
+                        archive.writestr(filename, blob)
+            status.set("Saved " + Path(dest).name)
+        except OSError as exc:
+            app.info(str(exc))
+
+    def menu():
+        has_images = panels[active]["images"]
+        items = [("Save image…", (lambda: save("image")) if has_images else None),
+                 ("Save all images as ZIP…", (lambda: save("all")) if has_images else None),
+                 ("Save all images to folder…", (lambda: save("folder")) if has_images else None),
+                 ("", None), ("Save Markdown…", lambda: save("text"))]
+        popup(win, items, save_btn.winfo_rootx(), save_btn.winfo_rooty()-116)
+
+    def copy():
+        app.copy(markdown())
+        status.set("Markdown copied")
+
+    button(win, "Copy Markdown", copy, -486, -39, 112)
+    save_btn = button(win, "Save  ▼", menu, -366, -39, 112)
+    button(win, "Refresh", lambda: load(active, True), -246, -39, 112)
+    button(win, "Close", win.destroy, -126, -39, 112)
+    win.bind("<Configure>", layout)
+    win.bind("<Escape>", lambda _: toggle() if zoomed else win.destroy())
+    accept(article)

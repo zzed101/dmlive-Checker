@@ -1,9 +1,12 @@
-## Review moves, installers and desktop updates
+## A consistent desktop layout
 
-Select individual recordings with Ctrl-click (Command-click on macOS) or a range with Shift-click. **Move selected** confirms just those entries. **Move all** remains available. Unselected releases stay in the list.
+macOS and Linux now use the Windows layout for Recordings, Downloads, Settings, Review moves and the Reader. The colors, controls, striped tables and keyboard shortcuts follow the same conventions. File pickers and window frames stay native.
 
-The Windows wizard and macOS package now display the dmlive logo. Linux installs the scalable icon for desktop menus and compatible software centers.
+- Filter the catalogue below the search bar. Right-click a heading to customize columns on either tab.
+- Set parallel downloads and connections per file. Pause, resume or remove individual jobs.
+- Open **Settings** to assign tours, preview concert names, move selected recordings or manage Reader storage.
+- Switch between recording and concert notes, zoom and pan images, or save pictures and Markdown.
 
-macOS and Linux gain Recordings and Downloads tabs, saved queues, themes, filters, configurable columns, concert naming patterns and tour folder suggestions. The Reader caches pages and supported images as you open them. Windows also supports automatic offline synchronization and resuming partial files after restart.
+On macOS and Linux, open articles once to keep them offline. Unfinished downloads restart from the beginning after quitting. Windows retains automatic Reader synchronization and partial download recovery.
 
-Close the app before upgrading. Choose Windows-x64.msi for most Windows PCs. Installers are unsigned.
+Close the app before upgrading. Choose **Windows-x64.msi** for most Windows PCs, **macOS-universal.pkg** on Mac or **_all.deb** on Debian and Ubuntu. Installers are unsigned.

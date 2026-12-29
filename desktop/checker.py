@@ -3,274 +3,148 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
 import re
+import sys
 import time
-import threading
+import subprocess
+import tkinter as tk
+from tkinter import ttk
+import webbrowser
+from urllib.parse import unquote, urlsplit
+
 import features
 import reader
-from tkinter import simpledialog
-import subprocess
-import sys
-import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
-import webbrowser
 import library_core as core
+import preferences
+import transfers
+from widgets import Style, Grid, Combo, MOD, MAC, button, label, rule, place, entry, popup, switch_page
 
 APP = "dmlive Checker"
 HOME = Path.home()
-STORE = HOME / ("Library/Application Support" if sys.platform == "darwin" else ".local/share") / APP
+STORE = HOME / ("Library/Application Support" if MAC else ".local/share") / APP
 STATE = STORE / "collection.json"
+COLUMNS = {"Status":112, "Recording":170, "ZIP package":132, "Tour":142, "File format":88,
+           "Recording type":108, "Codec":94, "Source format":162, "Quality":138, "Zipped size":109, "Unzipped size":119}
+DEFAULT = ["Status", "Recording", "Tour", "Recording type", "File format", "ZIP package"]
+FILTERS = [
+    ("Tour", "All tours", 14, 47, 270), ("File format", "All file formats", 294, 47, 142),
+    ("Recording type", "All recording types", 446, 47, 166), ("Codec", "All codecs", 294, 80, 142),
+    ("Source format", "All source formats", 14, 80, 270), ("Quality", "All quality levels", 446, 80, 166),
+    ("Size band", "All ZIP sizes", 622, 80, 128)]
+MODES = ["All packages", "Missing", "New releases", "On disk", "ZIP", "Folder", "In queue"]
 
 
 class Checker:
     def __init__(self, win, smoke):
-        self.win = win
+        self.win, self.store = win, STORE
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.busy = False
-        self.win.title(f"{APP} {core.VERSION}")
-        self.win.geometry("1160x655")
-        self.win.minsize(940, 470)
-        self.win.protocol("WM_DELETE_WINDOW", self.close)
-        self.opts = {"root": str(HOME / "Downloads/DM Live"), "routes": {}, "updates": True}
-        self.records, self.found = {}, {}
+        win.title(f"{APP} {core.VERSION}")
+        win.geometry("1160x660")
+        win.minsize(854, 496)
+        win.protocol("WM_DELETE_WINDOW", self.close)
+        self.opts = {"root": str(HOME / "Downloads/DM Live"), "routes": {}, "updates": True,
+                     "queue": [], "job_options": {}, "unread": [], "theme": "System"}
+        self.records, self.found, self.sizes = {}, {}, {}
         self.persist = smoke is False
         if self.persist and STATE.exists():
             data = json.loads(STATE.read_text("utf8"))
             self.opts.update(data["settings"])
             self.records = data["records"]
-        self.opts.setdefault("theme", "System")
-        self.opts.setdefault("queue", [])
-        self.opts.setdefault("job_options", {})
-        self.opts.setdefault("unread", [])
+        self.skin = Style(win)
         self.theme()
-        self.logo = tk.PhotoImage(file=str((core.BASE if core.BASE == core.DATA else core.BASE.parent / "assets") / "mark.png")).subsample(2)
+        source = (core.BASE if core.BASE == core.DATA else core.BASE.parent / "assets") / "mark.png"
+        self.logo = tk.PhotoImage(file=str(source)).zoom(2).subsample(3)
         win.iconphoto(True, self.logo)
-        top = ttk.Frame(win, padding=(12, 7))
-        top.pack(fill="x")
-        ttk.Label(top, image=self.logo).pack(side="left", padx=(0, 9))
-        self.pages = [ttk.Frame(win), ttk.Frame(win)]
-        self.tabs = []
-        for i in range(2):
-            b = ttk.Button(top, command=lambda i=i: self.show(i))
-            b.pack(side="left", padx=2)
-            self.tabs.append(b)
-        for text, action in [("Settings…", self.settings), ("Add link…", self.add_link), ("Check now", self.check)]:
-            ttk.Button(top, text=text, command=action).pack(side="right", padx=3)
-        page, downloads = self.pages
-        top = ttk.Frame(page, padding=(12, 7))
-        top.pack(fill="x")
-        self.mode = tk.StringVar(value="All packages")
-        self.query = tk.StringVar()
-        ttk.Combobox(top, state="readonly", width=14, textvariable=self.mode,
-                     values=["All packages", "Missing", "ZIP", "Folder", "New"]).pack(side="left")
-        ttk.Entry(top, textvariable=self.query).pack(side="left", fill="x", expand=True, padx=8)
-        self.filters = {}
-        self.filter_btn = ttk.Button(top, text="Filters…", command=self.filter_dialog)
-        self.filter_btn.pack(side="left")
-        self.summary = tk.StringVar()
-        ttk.Label(top, textvariable=self.summary).pack(side="right", padx=(12, 0))
-        for v in (self.mode, self.query):
-            v.trace_add("write", self.render)
-        bottom = ttk.Frame(page, padding=10)
-        bottom.pack(side="bottom", fill="x")
-        for text, action in [("Download", self.download), ("Open page", self.open_page),
-                             ("Show folder", self.open_folder), ("Review moves…", self.review)]:
-            ttk.Button(bottom, text=text, command=action).pack(side="left", padx=3)
-        ttk.Button(bottom, text="Rescan folder", command=self.rescan).pack(side="right", padx=3)
-        ttk.Button(bottom, text="Mark all seen", command=self.mark_seen).pack(side="right", padx=3)
+        place(ttk.Label(win, image=self.logo, anchor="center", padding=0, borderwidth=0), 6, 1, 46, 46)
+        self.tabs = [button(win, "", lambda i=i: self.show(i), 56+164*i, 1, 164, "tab", 47) for i in range(2)]
+        self.check_btn = button(win, "Check now", self.check, -352, 10, 106)
+        button(win, "Add link…", self.add_link, -236, 10, 106)
+        button(win, "Settings", self.settings, -120, 10, 106)
+        rule(win, 48, 0)
+        rule(win, -30, 0)
         self.status = tk.StringVar()
-        ttk.Label(win, textvariable=self.status, padding=(14, 4), anchor="w").pack(side="bottom", fill="x")
-        self.table = self.grid(page, features.COLUMNS)
+        report = label(win, self.status, 12, -27, -24, "muted")
+        report.configure(cursor="hand2", takefocus=True)
+        for key in ("<Button-1>", "<Return>"):
+            report.bind(key, lambda _: preferences.report(self))
+        self.pages = [place(ttk.Frame(win), 0, 49, 0, -79) for i in range(2)]
+        self.queue = transfers.Queue(self, self.pages[1])
+        page = self.pages[0]
+        self.mode = tk.StringVar(value=MODES[0])
+        self.query, self.summary = tk.StringVar(), tk.StringVar()
+        self.filters, self.facets = {}, {}
+        self.expanded = False
         self.sort = (None, False)
-        self.drag = None
-        self.table.bind("<ButtonPress-1>", self.press)
-        self.table.bind("<ButtonRelease-1>", self.release)
-        self.visible = self.opts.get("columns") or list(features.COLUMNS)[:4]
-        for col in features.COLUMNS:
-            self.table.heading(col, command=lambda col=col: self.order(col))
-            if col in self.opts.get("widths", {}):
-                self.table.column(col, width=self.opts["widths"][col])
-        self.layout_columns()
-        self.table.bind("<Double-1>", lambda e: self.open_page() if self.table.identify_row(e.y) else None)
-        for key in ["<Button-3>", "<Control-Button-1>", "<Button-2>"] if sys.platform == "darwin" else ["<Button-3>"]:
-            self.table.bind(key, self.menu)
-        self.paused = threading.Event()
-        self.stop = threading.Event()
-        if self.opts["queue"]:
-            self.paused.set()
-        self.active = None
-        self.progress = ""
-        self.error = ""
-        controls = ttk.Frame(downloads, padding=10)
-        controls.pack(side="bottom", fill="x")
-        for text, action in [("Resume", self.resume), ("Pause", self.paused.set), ("Remove selected", self.remove_jobs)]:
-            ttk.Button(controls, text=text, command=action).pack(side="left", padx=4)
-        self.jobs = self.grid(downloads, {"Status": 135, "ZIP package": 490, "Progress": 280})
+        Combo(page, self.mode, MODES, None, 14, 12, 134)
+        self.search = entry(page, self.query, 158, 12, -654, 24, "Search by date, venue, source or ZIP name")
+        self.filter_btn = button(page, "Filters", self.filter_dialog, -486, 11, 94, height=26)
+        label(page, self.summary, -384, 11, 371, "muted", 24, "e")
+        for col, any_value, x, y, width in FILTERS:
+            var = tk.StringVar(value=any_value)
+            self.facets[col] = Combo(page, var, [any_value], self.apply_filters, x, y, width)
+        self.clear = button(page, "Clear filters", lambda: self.apply_filters(True), 622, 46, 128, height=26)
+        layout = self.opts.setdefault("catalog_layout", {})
+        if self.opts.get("columns") and "visible" not in layout:
+            layout.update(visible=self.opts["columns"], widths=self.opts.get("widths", {}))
+        self.table = Grid(page, COLUMNS, DEFAULT, layout, {"Recording":5, "ZIP package":4, "Tour":2}, "catalog")
+        self.table.sort, self.table.context, self.table.changed = self.order, self.menu, self.selected
+        self.table.enter = self.open_page
+        self.download_btn = button(page, "Download", self.download, 14, -41, 120, "primary")
+        self.page_btn = button(page, "Open page", self.open_page, 144, -41, 120)
+        self.folder_btn = button(page, "Show folder", self.open_folder, 274, -41, 120)
+        self.seen = button(page, "Mark all seen", self.mark_seen, -272, -41, 124)
+        button(page, "Rescan folder", self.rescan, -138, -41, 124)
+        self.layout_filters()
         self.show(0)
         self.render()
+        for v in (self.mode, self.query):
+            v.trace_add("write", self.render)
+        win.bind("<F5>", lambda _: self.check())
+        win.bind("<"+MOD+"-f>", lambda _: (self.show(0), self.search.focus_set(), self.search.selection_range(0, "end")))
+        win.bind("<Control-Tab>", lambda _: self.show(1-self.current))
+        self.table.canvas.bind("<"+MOD+"-c>", lambda _: self.copy_links())
         if smoke is None:
             return
         if smoke:
             win.after(150, self.close)
         else:
-            win.after(50, self.settings if not STATE.exists() else self.check)
+            win.after(80, self.settings if not STATE.exists() else self.check)
             win.after(12000, self.auto_update)
-            win.after(60000 * self.opts.get("minutes", 60), self.scheduled)
+            self.schedule()
 
-    def theme(self):
-        mode = self.opts["theme"]
-        if mode == "System":
-            try:
-                cmd = (["defaults", "read", "-g", "AppleInterfaceStyle"] if sys.platform == "darwin"
-                       else ["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"])
-                mode = "Dark" if "dark" in subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=1).decode().lower() else "Light"
-            except (OSError, subprocess.SubprocessError):
-                mode = "Light"
-        dark = mode == "Dark"
-        self.bg, self.paper, self.stripe, self.ink, self.button, self.line, self.accent = (
-            ("#26252b", "#19191c", "#222126", "#f4f3fa", "#35343b", "#48474f", "#654484")
-            if dark else ("#f4f3f7", "#ffffff", "#f5f3fa", "#201e28", "#fefefe", "#dad6e2", "#73459a"))
-        self.win.configure(bg=self.bg)
-        style = ttk.Style()
-        style.theme_use("clam")
-        style.configure(".", background=self.bg, foreground=self.ink, fieldbackground=self.paper,
-                        bordercolor=self.line, lightcolor=self.line, darkcolor=self.line,
-                        troughcolor=self.paper, arrowcolor=self.ink, selectbackground=self.accent,
-                        selectforeground="white", insertcolor=self.ink)
-        style.configure("TCheckbutton", indicatorbackground=self.paper, indicatorforeground=self.ink,
-                        indicatormargin=(1, 2, 6, 2))
-        style.configure("TButton", padding=(9, 5), background=self.button)
-        style.configure("Active.TButton", background=self.accent, foreground="white")
-        style.configure("Treeview", background=self.paper, rowheight=25)
-        style.configure("Treeview.Heading", padding=(6, 5), background=self.button)
-        for widget in ("TButton", "Treeview.Heading", "TCheckbutton", "TCombobox", "TScrollbar"):
-            style.map(widget, background=[("active", self.accent), ("pressed", self.accent)],
-                      foreground=[("disabled", "#88868f"), ("active", "white")])
-        style.map("TCombobox", fieldbackground=[("readonly", self.paper)], foreground=[("readonly", self.ink)])
-        style.map("Treeview", background=[("selected", self.accent)], foreground=[("selected", "white")])
-        style.map("TCheckbutton", indicatorbackground=[("selected", self.accent), ("!selected", self.paper)],
-                  indicatorforeground=[("selected", "white")], foreground=[("disabled", "#88868f")],
-                  background=[("active", self.bg)])
-        for option, color in [("background", self.paper), ("foreground", self.ink),
-                              ("selectBackground", self.accent), ("selectForeground", "white")]:
-            self.win.option_add("*Listbox." + option, color)
-            self.win.option_add("*Menu." + option, color)
-
-    def grid(self, parent, columns):
-        frame = ttk.Frame(parent)
-        frame.pack(fill="both", expand=True)
-        table = ttk.Treeview(frame, columns=list(columns), show="headings", selectmode="extended")
-        for name, width in columns.items():
-            table.heading(name, text=name, anchor="w")
-            table.column(name, width=width, minwidth=70, stretch=False, anchor="w")
-        for orient, side, fill, fn, key in [("vertical", "right", "y", table.yview, "yscrollcommand"),
-                                           ("horizontal", "bottom", "x", table.xview, "xscrollcommand")]:
-            bar = ttk.Scrollbar(frame, orient=orient, command=fn)
-            table[key] = bar.set
-            bar.pack(side=side, fill=fill)
-        table.pack(fill="both", expand=True)
-        last = list(columns)[-1]
-        table.column(last, stretch=True, minwidth=min(330, columns[last]))
-        table.tag_configure("odd", background=self.stripe)
-        table.bind("<Command-a>" if sys.platform == "darwin" else "<Control-a>",
-                   lambda _: table.selection_set(table.get_children()))
-        return table
+    def theme(self, mode=None):
+        self.skin.apply(mode or self.opts["theme"])
+        self.paper, self.ink = self.skin.paper, self.skin.ink
 
     def show(self, index):
-        for i, page in enumerate(self.pages):
-            page.pack_forget()
-            self.tabs[i].configure(style="Active.TButton" if i == index else "TButton")
-        self.pages[index].pack(fill="both", expand=True)
+        self.current = index
+        switch_page(self.pages, self.pages[index])
+        for i, tab in enumerate(self.tabs):
+            tab.change(active=i == index)
+        if hasattr(self, "table"):
+            (self.table if index == 0 else self.queue.table).canvas.focus_set()
 
-    def layout_columns(self):
-        for col in features.COLUMNS:
-            last = col == self.visible[-1]
-            self.table.column(col, stretch=last, minwidth=min(features.COLUMNS[col], 300) if last else 70)
-        self.table["displaycolumns"] = self.visible
-
-    def press(self, event):
-        self.drag = self.table.identify_column(event.x) if self.table.identify_region(event.x, event.y) == "heading" else None
-
-    def release(self, event):
-        origin, self.drag = self.drag, None
-        dest = self.table.identify_column(event.x)
-        if origin and dest and origin != dest and self.table.identify_region(event.x, event.y) == "heading":
-            self.visible.insert(int(dest[1:])-1, self.visible.pop(int(origin[1:])-1))
-            self.layout_columns()
-            self.opts["columns"] = self.visible
-            self.save()
-
-    def menu(self, event):
-        menu = tk.Menu(self.win, tearoff=False)
-        if self.table.identify_region(event.x, event.y) == "heading":
-            self.colvars = {}
-            def toggle(col):
-                if col in self.visible:
-                    if len(self.visible) == 1:
-                        return
-                    self.visible.remove(col)
-                else:
-                    self.visible.append(col)
-                self.layout_columns()
-                self.opts["columns"] = self.visible
-                self.save()
-            for col in features.COLUMNS:
-                self.colvars[col] = tk.BooleanVar(value=col in self.visible)
-                menu.add_checkbutton(label=col, variable=self.colvars[col], command=lambda c=col: toggle(c))
+    def layout_filters(self):
+        for col, _, x, y, width in FILTERS:
+            if self.expanded:
+                place(self.facets[col], x, y, width, 25)
+            else:
+                self.facets[col].place_forget()
+        if self.expanded:
+            place(self.clear, 622, 46, 128, 26)
         else:
-            item = self.table.identify_row(event.y)
-            if not item:
-                return
-            if item not in self.table.selection():
-                self.table.selection_set(item)
-            for label, fn in [("Download", self.download), ("Show folder", self.open_folder), (None, None),
-                              ("Read recording info", lambda: self.read(item, False)),
-                              ("Read concert info", lambda: self.read(item, True)), (None, None),
-                              ("Open recording page", self.open_page),
-                              ("Open concert page", lambda: webbrowser.open(reader.url(self.records[item], True)))]:
-                if label:
-                    menu.add_command(label=label, command=fn)
-                else:
-                    menu.add_separator()
-        menu.tk_popup(event.x_root, event.y_root)
-        return "break"
-
-    def add_link(self):
-        if self.busy:
-            messagebox.showinfo(APP, "Wait for the current operation to finish.")
-            return
-        link = simpledialog.askstring("Add link", "Direct DM Live ZIP URL", parent=self.win)
-        if link:
-            try:
-                name = core.filename(link.strip())
-            except ValueError as exc:
-                messagebox.showerror(APP, str(exc))
-                return
-            self.records.setdefault(name, [name, link.strip(), ""])
-            self.opts.setdefault("manual", {})[name] = self.records[name]
-            self.save()
-            self.filters.clear()
-            self.mode.set("All packages")
-            self.query.set(name)
-            self.table.selection_set(name)
+            self.clear.place_forget()
+        offset = 115 if self.expanded else 47
+        place(self.table, 0, offset, 0, -offset-53)
 
     def filter_dialog(self):
-        w = self.dialog("Filters")
-        inputs = {}
-        for index, col in enumerate(features.COLUMNS):
-            if index < 2 or index == 3:
-                continue
-            values = {self.values(n)[index] for n in self.records}
-            ttk.Label(w, text=col).pack(anchor="w")
-            b = ttk.Combobox(w, width=42, values=["All"] + sorted(values), state="readonly")
-            b.set(self.filters.get(col, "All"))
-            b.pack(pady=(2, 8))
-            inputs[col] = b
-        def apply(clear=False):
-            self.filters = {} if clear else {k: b.get() for k, b in inputs.items() if b.get() != "All"}
-            self.render()
-            w.destroy()
-        ttk.Button(w, text="Reset", command=lambda: apply(True)).pack(side="left")
-        ttk.Button(w, text="Apply", command=apply).pack(side="right")
+        self.expanded = not self.expanded
+        self.layout_filters()
+        self.render()
+
+    def apply_filters(self, clear=False):
+        self.filters = {} if clear else {c:self.facets[c].var.get() for c, a, *_ in FILTERS if self.facets[c].var.get() != a}
+        self.render()
 
     def order(self, col):
         self.sort = col, self.sort[0] == col and not self.sort[1]
@@ -281,41 +155,114 @@ class Checker:
         self.save()
         self.render()
 
-    def values(self, name):
+    def values(self, name, queue, unread):
         title = self.records[name][0]
         paths = self.found.get(name, [])
-        types = {("ZIP" if p.name == name else "Folder") for p in paths} or {"Missing"}
-        status = ("New · " if name in self.opts["unread"] else "") + " + ".join(sorted(types))
-        display = re.sub(r"^(\d{4}-\d\d-\d\d) (.+)/Source (\d+)", r"\1 · S\3 · \2", title)
-        return (status, display, core.event(name, title)[0] or "—", name, *features.properties(name))
+        types = {("ZIP" if p.name == name else "Folder") for p in paths}
+        status = " + ".join(sorted(types)) or ("In queue" if name in queue else "Missing")
+        if name in unread:
+            status = "New · " + status
+        display = re.sub(r"^(\d{4}-\d\d-\d\d) (.+)/Source (\d+)", r"\1  ·  S\3  ·  \2", title)
+        kind, media, codec, quality = features.properties(name)
+        zipped = self.opts.get("zip_bytes", {}).get(name)
+        return {"Status":status, "Recording":display, "ZIP package":name, "Tour":core.event(name,title)[0] or "Unknown",
+                "Recording type":kind, "File format":media, "Codec":codec, "Quality":quality,
+                "Source format":features.medium(name), "Size band":features.band(zipped),
+                "Zipped size":features.size(zipped), "Unzipped size":features.size(self.sizes.get(name))}
 
     def render(self, *_):
-        chosen = self.table.selection()
-        self.table.delete(*self.table.get_children())
-        term, mode = self.query.get().casefold(), self.mode.get()
+        term, mode = self.query.get().strip().casefold(), self.mode.get()
         rows = []
-        cols = list(features.COLUMNS)
+        facets = {col:set() for col in self.facets}
+        queue, unread = set(self.opts["queue"]), set(self.opts["unread"])
         for name in self.records:
-            values = self.values(name)
-            if mode != "All packages" and mode not in values[0]:
+            row = self.values(name, queue, unread)
+            match = {"All packages":True, "On disk":name in self.found, "New releases":name in unread,
+                     "In queue":name in queue, "Missing":name not in self.found and name not in queue,
+                     "ZIP":"ZIP" in row["Status"], "Folder":"Folder" in row["Status"]}
+            if not match.get(mode, True) or term not in " ".join(row.values()).casefold():
                 continue
-            if all(values[cols.index(k)] == v for k, v in self.filters.items()) and term in " ".join(values).casefold():
-                rows.append(values)
+            mismatch = [k for k,v in self.filters.items() if row[k] != v]
+            if not mismatch:
+                rows.append(row)
+            if self.expanded and len(mismatch) <= 1:
+                for k in mismatch or facets:
+                    facets[k].add(row[k])
+        if self.expanded:
+            for k, any_value, *_ in FILTERS:
+                combo = self.facets[k]
+                if k in self.filters:
+                    facets[k].add(self.filters[k])
+                combo.values = [any_value] + sorted(facets[k])
+                combo.var.set(self.filters.get(k, any_value))
         col, reverse = self.sort
         if col:
-            rows.sort(key=lambda row: row[cols.index(col)].casefold(), reverse=reverse)
-        for i, values in enumerate(rows):
-            self.table.insert("", "end", iid=values[3], values=values, tags=("odd",) if i % 2 else ())
-        self.table.selection_set([n for n in chosen if self.table.exists(n)])
-        if self.table.selection():
-            self.table.see(self.table.selection()[0])
-        self.tabs[0].configure(text=f"Recordings   {len(self.records):,}")
+            if col in ("Zipped size", "Unzipped size"):
+                sizes = self.sizes if col == "Unzipped size" else self.opts.get("zip_bytes", {})
+                rows.sort(key=lambda row: sizes.get(row["ZIP package"]) or -1, reverse=reverse)
+            else:
+                rows.sort(key=lambda row: row[col].casefold(), reverse=reverse)
+        else:
+            rows.sort(key=lambda r: (r["Status"].startswith("New"), r["Recording"][:10]), reverse=True)
+        self.table.set_rows({row["ZIP package"]:row for row in rows},
+                            "No matches. Try a different search or clear the filters." if self.records else "Waiting for the first index check…")
+        self.tabs[0].change(caption=f"Recordings  {len(self.records):,}")
         count = len(self.filters)
-        self.filter_btn.configure(text=f"Filters ({count})…" if count else "Filters…")
-        self.summary.set(f"{len(self.found)} on disk    ·    {len(self.records)-len(self.found)} missing    ·    {len(self.opts['unread'])} new")
-        self.render_jobs()
+        self.filter_btn.change(caption=("Filters" + (f" ({count})" if count else "") + ("  ▲" if self.expanded else "  ▼")),
+                               kind="primary" if count else "normal")
+        self.clear.change(enabled=bool(count))
+        self.seen.change(enabled=bool(self.opts["unread"]))
+        shown = f"{len(rows):,} shown    ·    " if term or count or mode != MODES[0] else ""
+        self.summary.set(shown+f"{len(self.found):,} on disk    ·    {len(self.records)-len(self.found):,} missing    ·    {len(self.opts['unread']):,} new")
+        self.queue.render()
         if not self.busy:
-            self.status.set(f"{len(rows)} recordings shown")
+            self.status.set(self.opts.get("last", "Ready") + "    ·    " + str(self.root))
+
+    def selected(self):
+        names = self.table.selection()
+        n = len([k for k in names if k not in self.found and k not in self.opts["queue"]])
+        self.download_btn.change(enabled=n>0, caption=f"Download ({n})" if n>1 else "Download")
+        self.page_btn.change(enabled=len(names)==1 and bool(self.records[names[0]][2]))
+        self.folder_btn.change(enabled=len(names)==1 and names[0] in self.found)
+        if "Unzipped size" in self.table.columns and not self.busy and self.found and not getattr(self,"measuring",False):
+            pending = {n:paths for n,paths in self.found.items() if n not in self.sizes}
+            if pending:
+                self.measuring = True
+                found = self.found
+                task = self.pool.submit(features.folder_sizes, pending)
+                def poll():
+                    if not task.done():
+                        self.win.after(250, poll)
+                        return
+                    self.measuring = False
+                    if found is self.found:
+                        self.sizes.update(task.result())
+                    self.render()
+                self.win.after(250, poll)
+
+    def copy_links(self):
+        self.copy("\n".join(self.records[n][1] for n in self.table.selection()))
+
+    def copy(self, text):
+        self.win.clipboard_clear()
+        self.win.clipboard_append(text)
+
+    def menu(self, event):
+        names = self.table.selection()
+        name = names[0]
+        items = [("Download", self.download if self.download_btn.enabled else None),
+                 ("Copy ZIP link", self.copy_links)]
+        if len(names) == 1:
+            row = self.records[name]
+            items.extend([("", None), ("Read recording info", lambda: self.read(name, False)),
+                          ("Read concert info", lambda: self.read(name, True)), ("", None),
+                          ("Open recording page", self.open_page if row[2] else None),
+                          ("Open concert page", lambda: webbrowser.open(reader.url(row, True))),
+                          ("Show folder", self.open_folder if name in self.found else None)])
+            tour = core.event(name, row[0])[0]
+            if tour in self.opts["routes"]:
+                items.append(("Open tour folder", lambda: self.open_path(self.root/self.opts["routes"][tour])))
+        popup(self.win, items, event.x_root, event.y_root)
 
     @property
     def root(self):
@@ -331,66 +278,70 @@ class Checker:
 
     def close(self):
         if self.busy:
-            if self.active and messagebox.askyesno(APP, "Stop the transfer and exit? This file will restart when you resume the queue."):
-                self.stop.set()
-                self.paused.clear()
-                self.exiting = True
-                self.status.set("Waiting for the transfer to stop…")
-            elif not self.active:
-                messagebox.showinfo(APP, "Wait for the current operation to finish.")
+            self.info("Wait for the current operation to finish.")
             return
-        if self.records and self.persist:
-            self.opts["widths"] = {c: self.table.column(c, "width") for c in features.COLUMNS}
+        if self.queue.running:
+            self.queue.confirm_exit()
+            return
+        self.queue.shutdown()
+        if self.records:
             self.save()
-        self.pool.shutdown(wait=False)
+        self.pool.shutdown(wait=False, cancel_futures=True)
         self.win.destroy()
 
     def run(self, text, work, done, silent=False):
         if self.busy:
             if not silent:
-                messagebox.showinfo(APP, "Wait for the current operation to finish.")
+                self.info("Wait for the current operation to finish.")
             return
         self.busy = True
+        self.check_btn.change(enabled=False)
         self.status.set(text)
         task = self.pool.submit(work)
 
         def poll():
-            if self.active:
-                self.render_jobs()
             if not task.done():
-                self.win.after(120, poll)
+                self.win.after(100, poll)
                 return
             self.busy = False
+            self.check_btn.change(enabled=True)
             self.render()
             try:
                 done(task.result())
             except Exception as e:
                 if not silent:
-                    messagebox.showerror(APP, str(e))
-                if text.startswith(("Downloading", "Moving", "Checking DM")):
+                    self.info(str(e))
+                if text.startswith("Checking DM") and self.root.is_dir():
                     self.rescan()
-        self.win.after(120, poll)
+        self.win.after(100, poll)
 
     def rescan(self):
         def done(found):
-            self.found = found
+            self.found, self.sizes = found, {}
             self.render()
-        self.run("Scanning…", lambda: core.scan(self.root, self.records), done)
+        self.run("Scanning…", lambda: core.scan(self.root, self.records.copy()), done)
 
     def check(self):
-        if self.busy:
-            messagebox.showinfo(APP, "Wait for the current operation to finish.")
-            return
         snapshot = {name: self.records[name] for name in self.opts["queue"] if name in self.records}
         snapshot.update(self.opts.get("manual", {}))
         def done(result):
-            records, self.found = result
-            if self.records:
-                added = set(records) - set(self.records)
-                self.opts["unread"] = sorted((set(self.opts["unread"]) | added) & set(records))
-            self.records = records
+            records, found = result
+            for name in set(self.opts["queue"]) | set(self.opts.get("manual", {})):
+                if name in self.records:
+                    records.setdefault(name, self.records[name])
+            added = set(records)-set(self.records) if self.records else set()
+            missing = (set(self.found)-set(found)) & set(records)
+            self.opts["unread"] = sorted((set(self.opts["unread"]) | added) & set(records))
+            self.opts["last"] = time.strftime("Last check  %Y-%m-%d  %H:%M")
+            self.records, self.found, self.sizes = records, found, {}
             self.save()
             self.render()
+            if added and self.opts.get("notify_new", True):
+                self.status.set(f"{len(added)} new releases    ·    "+self.status.get())
+            if missing and self.opts.get("notify_missing", True):
+                self.status.set(f"{len(missing)} newly missing    ·    "+self.status.get())
+            if (added and self.opts.get("notify_new", True)) or (missing and self.opts.get("notify_missing", True)):
+                self.win.bell()
 
         def fetch():
             records = core.catalogue()
@@ -399,364 +350,112 @@ class Checker:
             return records, core.scan(self.root, records)
         self.run("Checking DM Live…", fetch, done)
 
+    def schedule(self):
+        if hasattr(self, "timer"):
+            self.win.after_cancel(self.timer)
+        self.timer = self.win.after(60000 * self.opts.get("minutes", 60), self.scheduled)
+
     def scheduled(self):
         if not self.busy and not self.win.grab_current():
             self.check()
-        self.win.after(60000 * self.opts.get("minutes", 60), self.scheduled)
+        self.schedule()
 
     def open_page(self):
-        for name in self.table.selection()[:1]:
-            page = self.records[name][2]
-            if page.isdigit():
-                webbrowser.open(core.WIKI + "/w/index.php?curid=" + page)
-            else:
-                messagebox.showinfo(APP, "No wiki article is linked to this ZIP yet.")
+        if self.page_btn.enabled:
+            webbrowser.open(reader.url(self.records[self.table.selection()[0]], False))
 
     def open_folder(self):
-        path = self.root
-        for name in self.table.selection()[:1]:
-            if name in self.found:
-                path = self.found[name][0]
-                if path.name == name:
-                    path = path.parent
-        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(path)])
+        if self.folder_btn.enabled:
+            path = self.found[self.table.selection()[0]][0]
+            self.open_path(path if path.is_dir() else path.parent)
 
-    def render_jobs(self):
-        queue = self.opts["queue"]
-        self.tabs[1].configure(text=f"Downloads   {len(queue)}")
-        for item in self.jobs.get_children():
-            if item not in queue:
-                self.jobs.delete(item)
-        for i, name in enumerate(queue):
-            active = name == self.active
-            state = "Paused" if self.paused.is_set() else "Downloading" if active else "Queued"
-            values = (state, name, self.progress if active else self.error if i == 0 else "")
-            if self.jobs.exists(name):
-                self.jobs.item(name, values=values)
-            else:
-                self.jobs.insert("", "end", iid=name, values=values, tags=("odd",) if i % 2 else ())
+    def open_path(self, path):
+        subprocess.Popen(["open" if MAC else "xdg-open", str(path)])
 
     def download(self):
-        queue = self.opts["queue"]
-        for name in self.table.selection():
-            if name not in queue and name not in self.found:
-                queue.append(name)
-                self.opts["job_options"][name] = {k: self.opts.get(k) for k in
-                    ("extract", "delete", "tour", "concert", "routes", "pattern")}
-        if not queue:
-            messagebox.showinfo(APP, "Select a missing recording first.")
-            return
-        self.save()
-        if self.busy and not self.active:
-            self.paused.set()
-        self.render_jobs()
-        self.show(1)
-        if not self.busy and not self.paused.is_set():
-            self.resume()
+        self.queue.enqueue(self.table.selection())
 
-    def remove_jobs(self):
-        for name in self.jobs.selection():
-            if name == self.active:
-                self.stop.set()
-                self.paused.clear()
-            else:
-                self.opts["queue"].remove(name)
-                self.opts["job_options"].pop(name, None)
-        self.save()
-        self.render_jobs()
+    def preview(self, result, options=None):
+        return preferences.review(self, result, options or self.opts)
 
-    def resume(self):
-        self.paused.clear()
-        if self.busy or not self.opts["queue"]:
-            return
-        self.stop.clear()
-        name = self.active = self.opts["queue"][0]
-        self.error = self.progress = ""
-        self.render_jobs()
-
-        def progress(size, total):
-            self.progress = f"{size / 1048576:.1f} MB" + (f"   ·   {size/total:.0%}" if total else "")
-            while self.paused.is_set():
-                time.sleep(0.1)
-            if self.stop.is_set():
-                raise InterruptedError("Stopped")
-
-        def work():
-            try:
-                if name not in core.scan(self.root, self.records):
-                    options = self.opts["job_options"].get(name, self.opts)
-                    core.download(self.root, name, self.records[name], options, progress)
-                return core.scan(self.root, self.records), ""
-            except Exception as exc:
-                return None, str(exc)
-
-        def finish(result):
-            found, self.error = result
-            self.active = None
-            if getattr(self, "exiting", False):
-                self.close()
-                return
-            if self.stop.is_set() and self.error == "Stopped":
-                self.opts["queue"].remove(name)
-                self.opts["job_options"].pop(name, None)
-                self.error = ""
-                self.save()
-            elif self.error:
-                self.paused.set()
-                messagebox.showerror("Download paused", self.error)
-            else:
-                self.found = found
-                self.opts["queue"].remove(name)
-                self.opts["job_options"].pop(name, None)
-                self.save()
-            self.render()
-            if not self.paused.is_set():
-                self.resume()
-        self.run("Downloading " + name, work, finish)
-
-    def review(self):
-        if not (self.opts.get("tour") or self.opts.get("concert")):
-            messagebox.showinfo(APP, "Enable tour or concert folders in Settings first.")
-            return
-        self.run("Scanning…", lambda: core.preview(self.root, self.records, self.opts), self.preview)
-
-    def preview(self, result):
-        moves, skipped = result
-        w = self.dialog("Review moves")
-        w.geometry("1080x540")
-        w.minsize(750, 360)
-        heading = ttk.Label(w)
-        heading.pack(anchor="w", pady=(0, 9))
-        buttons = ttk.Frame(w)
-        buttons.pack(side="bottom", fill="x", pady=(12, 0))
-        detail = ttk.Label(w, wraplength=870)
-        detail.pack(side="bottom", fill="x", pady=(8, 0))
-        table = self.grid(w, {"Type": 84, "Recording": 308, "Current folder": 200, "Destination": 424})
-
-        def refresh(message=""):
-            table.delete(*table.get_children())
-            heading.configure(text=f"{message}{len(moves)} to move    ·    {len(skipped)} skipped")
-            for i, (name, src, dst, _) in enumerate(moves):
-                kind = "Folder" if src.is_dir() else "ZIP"
-                if src.name not in (name, name[:-4]):
-                    kind = "By date"
-                table.insert("", "end", iid=str(i), values=(kind, src.name, str(src.parent.relative_to(self.root)) if src.parent != self.root else "Recording folder",
-                             str(dst.parent.relative_to(self.root))), tags=("odd",) if i % 2 else ())
-            for i, reason in enumerate(skipped):
-                table.insert("", "end", iid=f"s{i}", values=("Skipped", reason))
-            detail.configure(text="Use Shift or Ctrl / Command to select multiple rows." if moves else "No moves remaining.")
-            selected.configure(state="disabled")
-            all_btn.configure(state="normal" if moves else "disabled")
-
-        def change(_):
-            ids = table.selection()
-            selected.configure(state="normal" if any(i.isdigit() for i in ids) else "disabled")
-            if ids:
-                i = ids[0]
-                if i.isdigit():
-                    _, src, dst, _ = moves[int(i)]
-                    detail.configure(text=f"From   {src.relative_to(self.root)}\nTo        {dst.relative_to(self.root)}")
-                else:
-                    detail.configure(text=skipped[int(i[1:])])
-
-        def apply(every=False):
-            ids = set(range(len(moves))) if every else {int(i) for i in table.selection() if i.isdigit()}
-            batch = [m for i, m in enumerate(moves) if i in ids]
-            if not batch or self.busy:
-                return
-            confirm = self.dialog("Confirm move", w)
-            def cancel():
-                confirm.destroy()
-                w.grab_set()
-            confirm.protocol("WM_DELETE_WINDOW", cancel)
-            confirm.bind("<Escape>", lambda _: cancel())
-            count = len(batch)
-            ttk.Label(confirm, text=f"Move {count} {'item' if count == 1 else 'items'} now?").pack(anchor="w")
-            ttk.Label(confirm, text="Existing files will never be replaced.").pack(pady=12)
-            def start():
-                cancel()
-                w.withdraw()
-                def done(errors):
-                    moves[:] = [m for i, m in enumerate(moves) if i not in ids]
-                    skipped.extend(errors)
-                    refresh(f"Moved {len(batch)-len(errors)}    ·    ")
-                    w.deiconify()
-                    w.grab_set()
-                    self.rescan()
-                self.run("Moving…", lambda: core.relocate(self.root, self.records, self.opts, batch), done)
-            ttk.Button(confirm, text="Cancel", command=cancel).pack(side="right")
-            ttk.Button(confirm, text="Move", style="Active.TButton", command=start).pack(side="right", padx=8)
-
-        table.bind("<<TreeviewSelect>>", change)
-        ttk.Button(buttons, text="Close", command=w.destroy).pack(side="right")
-        all_btn = ttk.Button(buttons, text="Move all…", command=lambda: apply(True))
-        all_btn.pack(side="right", padx=8)
-        selected = ttk.Button(buttons, text="Move selected…", command=apply, style="Active.TButton")
-        selected.pack(side="right")
-        refresh()
-        return w, table
-
-    def dialog(self, title, owner=None):
-        w = tk.Toplevel(owner or self.win, padx=18, pady=16, background=self.bg)
-        w.transient(owner or self.win)
-        w.title(title)
+    def dialog(self, title, owner=None, width=496, height=558, resize=False):
+        owner = owner or self.win.grab_current() or self.win
+        w = tk.Toplevel(owner, background=self.skin.surface)
+        w.withdraw()
+        w.transient(owner)
+        w.title(title+"  ·  "+APP)
+        w.resizable(resize, resize)
+        owner.update_idletasks()
+        sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
+        width, height = min(width,sw-14), min(height,sh-54)
+        x = max(0, min(sw-width, owner.winfo_rootx()+(owner.winfo_width()-width)//2))
+        y = max(26, min(sh-height-25, owner.winfo_rooty()+(owner.winfo_height()-height)//2))
+        w.geometry(f"{width}x{height}+{x}+{y}")
         previous = self.win.grab_current()
-        w.grab_set()
-        if previous:
-            def restore(event):
-                if event.widget == w and previous.winfo_exists():
-                    previous.grab_set()
-            w.bind("<Destroy>", restore)
+        def restore(e):
+            if e.widget == w and previous and previous.winfo_exists():
+                previous.grab_set()
+        w.bind("<Destroy>", restore)
         w.bind("<Escape>", lambda _: w.destroy())
+        w.deiconify()
+        w.grab_set()
         return w
+
+    def info(self, text):
+        w = self.dialog("dmlive Checker", width=460, height=180)
+        place(ttk.Label(w, text=text, wraplength=420), 20, 10, 420, 108)
+        button(w, "Close", w.destroy, 320, 132, 120, "primary").focus_set()
 
     def read(self, name, concert):
         self.read_by_row(self.records[name], concert)
 
     def read_by_row(self, row, concert, refresh=False):
-        self.run("Opening article…", lambda: reader.fetch(STORE, row, concert, refresh),
+        self.run("Opening article…", lambda: reader.fetch(self.store, row, concert, refresh),
                  lambda article: reader.show(self, article))
 
     def settings(self):
-        if self.busy:
-            messagebox.showinfo(APP, "Wait for the current operation to finish.")
-            return
-        w = self.dialog("Settings")
-        opts = self.opts.copy()
-        pref = ttk.Frame(w)
-        pref.pack(fill="x", pady=(0, 14))
-        ttk.Button(pref, text="About", command=self.about).pack(side="left")
-        ttk.Label(pref, text="Check every").pack(side="left", padx=(15, 5))
-        minutes = tk.StringVar(value=str(opts.get("minutes", 60)))
-        ttk.Spinbox(pref, from_=5, to=1440, width=5, textvariable=minutes).pack(side="left")
-        ttk.Label(pref, text="min").pack(side="left", padx=5)
-        theme = ttk.Combobox(pref, width=9, state="readonly", values=["System", "Light", "Dark"])
-        theme.set(opts["theme"])
-        theme.pack(side="right")
-        ttk.Label(pref, text="Theme").pack(side="right", padx=5)
-        routes = dict(opts["routes"])
-        folder = tk.StringVar(value=opts["root"])
-        ttk.Label(w, text="Recording folder").pack(anchor="w")
-        row = ttk.Frame(w)
-        row.pack(fill="x", pady=(5, 10))
-        ttk.Entry(row, textvariable=folder, width=52).pack(side="left")
+        return preferences.settings(self)
 
-        def choose():
-            path = filedialog.askdirectory(parent=w, initialdir=folder.get())
-            if path:
-                folder.set(path)
-        folder.trace_add("write", lambda *_: routes.clear())
-        ttk.Button(row, text="Browse…", command=choose).pack(side="right", padx=(8, 0))
-        flags = {}
-        boxes = {}
-        for key, text in [("tour", "Automatically move release to tour folder"), ("concert", "Use concert folders"),
-                          ("extract", "Extract downloads"), ("delete", "Delete ZIP after extraction"),
-                          ("updates", "Automatically check for updates")]:
-            flags[key] = tk.BooleanVar(value=opts.get(key, False))
-            boxes[key] = ttk.Checkbutton(w, text=text, variable=flags[key])
-            boxes[key].pack(anchor="w", pady=3)
+    def add_link(self):
+        w = self.dialog("Add link", width=550, height=154)
+        link = tk.StringVar()
+        label(w, "HTTPS ZIP link or DM Live recording page", 16, 10, 516, "bold")
+        edit = entry(w, link, 18, 42, 514)
+        label(w, "A source page lets you choose which packages to queue.", 18, 70, 514, "muted")
 
-        pattern = tk.StringVar(value=opts.get("pattern", features.DEFAULT))
-        ttk.Label(w, text="Concert folder pattern").pack(anchor="w", pady=(10, 3))
-        field = ttk.Entry(w, textvariable=pattern)
-        field.pack(fill="x")
-        sample = ttk.Label(w)
-        sample.pack(anchor="w", pady=(4, 0))
-        def example(*_):
+        def submit():
+            if self.busy:
+                self.info("Please wait for the current operation to finish.")
+                return
+            value = link.get().strip()
             try:
-                sample.configure(text=features.folder(pattern.get(), "1988-06-18 Rose Bowl, Pasadena, CA, USA"))
-            except ValueError as exc:
-                sample.configure(text=str(exc))
-        pattern.trace_add("write", example)
-        example()
-        def sync(*_):
-            enabled = flags["extract"].get()
-            boxes["delete"]["state"] = "normal" if enabled else "disabled"
-            if not enabled:
-                flags["delete"].set(False)
-        flags["extract"].trace_add("write", sync)
-        sync()
-        ttk.Separator(w).pack(fill="x", pady=12)
-        ttk.Label(w, text="Tour folders").pack(anchor="w")
-        tour = ttk.Combobox(w, state="readonly", values=sorted(set(core.TOURS.values())))
-        tour.current(0)
-        tour.pack(fill="x", pady=6)
-        label = ttk.Label(w)
-        label.pack(anchor="w")
-
-        def refresh(*_):
-            label.configure(text=routes.get(tour.get(), "Unassigned"))
-        tour.bind("<<ComboboxSelected>>", refresh)
-        folder.trace_add("write", refresh)
-        refresh()
-
-        def assign():
-            base = Path(folder.get()).expanduser().resolve()
-            selected = filedialog.askdirectory(parent=w, initialdir=base)
-            if selected:
-                path = Path(selected).resolve()
-                if path == base or not path.is_relative_to(base):
-                    messagebox.showerror(APP, "Select a subfolder of the recording folder.", parent=w)
+                name = core.filename(value)
+            except ValueError:
+                parsed = urlsplit(value)
+                if parsed.scheme != "https" or parsed.netloc != "dmlive.wiki":
+                    self.info("Enter a DM Live recording page or package URL.")
                     return
-                routes[tour.get()] = str(path.relative_to(base))
-                refresh()
-
-        def detect():
-            found = features.suggestions(Path(folder.get()).expanduser(), set(core.TOURS.values()) - routes.keys())
-            if not found:
-                messagebox.showinfo(APP, "No new matches found.", parent=w)
-            elif messagebox.askyesno(APP, "Assign these folders?\n\n" + "\n".join(f"{k} → {v}" for k,v in found.items()), parent=w):
-                routes.update(found)
-                refresh()
-
-        def save():
-            if not minutes.get().isdigit() or not 5 <= int(minutes.get()) <= 1440:
-                messagebox.showerror(APP, "Choose 5 to 1440 minutes.", parent=w)
+                title = unquote(parsed.path.removeprefix("/wiki/")).replace("_"," ")
+                choices = [n for n, row in self.records.items() if row[0] == title or reader.url(row,False) == value]
+                if not choices:
+                    self.info("No indexed packages for this source. Run Check now first.")
+                    return
+                self.apply_filters(True)
+                self.mode.set("All packages")
+                self.query.set("")
+                self.table.selection_set(choices)
+                self.table.start = self.table.keys.index(self.table.selection()[0])
+                self.show(0)
+                w.destroy()
                 return
-            try:
-                features.folder(pattern.get(), "1988-06-18 Rose Bowl, Pasadena, CA, USA")
-            except ValueError as exc:
-                messagebox.showerror(APP, str(exc), parent=w)
-                return
-            base = Path(folder.get()).expanduser()
-            if not base.is_absolute():
-                messagebox.showerror(APP, "Enter an absolute path.", parent=w)
-                return
-            try:
-                base.mkdir(parents=True, exist_ok=True)
-            except OSError as e:
-                messagebox.showerror(APP, str(e), parent=w)
-                return
-            if self.opts["queue"] and base.resolve() != self.root:
-                messagebox.showerror(APP, "Finish or clear the download queue before changing folders.", parent=w)
-                return
-            self.opts.update(theme=theme.get(), minutes=int(minutes.get()), pattern=pattern.get())
-            self.theme()
-            for table in (self.table, self.jobs):
-                table.tag_configure("odd", background=self.stripe)
-            self.opts.update({k: var.get() for k, var in flags.items()}, root=str(base.resolve()), routes=routes)
-            self.save()
+            self.records.setdefault(name, [name, value, ""])
+            self.opts.setdefault("manual", {})[name] = self.records[name]
             w.destroy()
-            if self.records:
-                self.rescan()
-            else:
-                self.check()
-        actions = ttk.Frame(w)
-        actions.pack(fill="x", pady=(14, 0))
-        ttk.Button(actions, text="Choose folder…", command=assign).pack(side="left")
-        ttk.Button(actions, text="Find folders", command=detect).pack(side="left", padx=4)
-        ttk.Button(actions, text="Clear", command=lambda: (routes.pop(tour.get(), None), refresh())).pack(side="left", padx=6)
-        ttk.Button(actions, text="Save", style="Active.TButton", command=save).pack(side="right")
-        ttk.Button(actions, text="Cancel", command=w.destroy).pack(side="right", padx=6)
-
-    def about(self):
-        w = self.dialog("About", self.win.grab_current())
-        ttk.Label(w, image=self.logo).pack()
-        ttk.Label(w, text=f"{APP} {core.VERSION}   ·   Desktop edition").pack(anchor="w")
-        ttk.Label(w, text="Find, download and organize recordings from DM Live.").pack(pady=10)
-        ttk.Button(w, text="DM Live wiki", command=lambda: webbrowser.open(core.WIKI)).pack(fill="x")
-        ttk.Button(w, text="GitHub project", command=lambda: webbrowser.open(core.REPO)).pack(fill="x")
-        ttk.Button(w, text="Check for updates", command=lambda: (w.destroy(), self.update(True))).pack(fill="x")
+            self.queue.enqueue([name])
+        button(w, "Add to queue", submit, 284, 107, 120, "primary")
+        button(w, "Cancel", w.destroy, 412, 107, 120)
+        edit.bind("<Return>", lambda _: submit())
+        edit.focus_set()
 
     def auto_update(self):
         if self.busy or self.win.grab_current():
@@ -770,24 +469,26 @@ class Checker:
         def done(version):
             if not version:
                 if manual:
-                    messagebox.showinfo(APP, "You have the latest version.")
+                    self.info("You have the latest version.")
                 return
             if not manual and version == self.opts.get("skip"):
                 return
-            w = self.dialog("Software update")
-            ttk.Label(w, text=f"{APP} {version} is available on GitHub.").pack(pady=10)
-
+            w = self.dialog("Software update", width=468, height=164)
+            label(w, f"dmlive Checker {version} is available", 20, 14, 428, "bold")
+            label(w, "Open the GitHub release to download the installer.", 20, 45, 428)
             def skip():
                 self.opts["skip"] = version
                 self.save()
                 w.destroy()
-            for label, fn in [("Update", lambda: (webbrowser.open(core.REPO + "/releases/tag/v" + version), w.destroy())),
-                              ("Skip this version", skip), ("Later", w.destroy)]:
-                ttk.Button(w, text=label, command=fn).pack(side="left", padx=4)
+            for i, (caption, fn) in enumerate([("Update", lambda: (w.destroy(), webbrowser.open(core.REPO+"/releases/tag/v"+version))),
+                                               ("Skip this version", skip), ("Later", w.destroy)]):
+                button(w, caption, fn, 20+i*145, 116, 137, "primary" if not i else "normal")
         self.run("Checking for updates…", core.latest, done, not manual)
 
 
 if __name__ == "__main__":
     root = tk.Tk()
     Checker(root, "--smoke" in sys.argv)
+    if "--minimized" in sys.argv and STATE.exists():
+        root.iconify()
     root.mainloop()

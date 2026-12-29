@@ -107,3 +107,77 @@ class Collection(unittest.TestCase):
         self.assertEqual(core.features.properties("dm2024-04-08.AmazonMusic.webcast.h265.1080p.zip"),
                          ("Pro-shot", "Unknown", "HEVC", "1080p"))
 
+    def test_parallel_download(self):
+        from io import BytesIO
+        data = bytes(range(251))*17000
+        out = self.root / "parts"
+        samples = []
+        def serve(url, **headers):
+            start, end = map(int, headers["Range"][6:].split("-"))
+            result = BytesIO(data[start:end+1])
+            result.status = 206
+            result.headers = {"ETag":'"edition1"', "Content-Range":f"bytes {start}-{end}/{len(data)}"}
+            if end:
+                self.assertEqual(headers["If-Range"], '"edition1"')
+            return result
+        with patch.object(core, "request", side_effect=serve) as request:
+            core.transfer("test", out, 3, lambda n, total: samples.append(n))
+            self.assertEqual(out.read_bytes(), data)
+            self.assertEqual(request.call_count, 4)
+            self.assertEqual(samples, sorted(samples))
+            self.assertEqual(samples[-1],len(data))
+
+    def test_changed_etag(self):
+        from io import BytesIO
+        def serve(url, **headers):
+            result = BytesIO(b"x")
+            result.status = 206
+            result.headers = {"ETag": '"new"' if "If-Range" in headers else '"old"',
+                              "Content-Range":headers["Range"].replace("=", " ")+"/5000000"}
+            return result
+        with patch.object(core, "request", side_effect=serve):
+            with self.assertRaisesRegex(ValueError, "changed"):
+                core.transfer("test", self.root/"partial", 2, None)
+
+    def test_single_stream_fallback(self):
+        from io import BytesIO
+        def serve(url, **headers):
+            result = BytesIO(b"complete")
+            result.status = 200
+            result.headers = {"Content-Length":"8"}
+            return result
+        with patch.object(core, "request", side_effect=serve) as request:
+            out = self.root / "fallback"
+            core.transfer("test", out, 4, None)
+            self.assertEqual(out.read_bytes(), b"complete")
+            self.assertEqual(request.call_count,2)
+            self.assertEqual(request.call_args.kwargs,{})
+
+    def test_login_opt_in(self):
+        import preferences
+        import plistlib
+        for mac in (True, False):
+            with patch.object(preferences,"MAC",mac):
+                path = self.root / ("test.plist" if mac else "test.desktop")
+                preferences.set_login(path, True)
+                if mac:
+                    self.assertIn("--minimized", plistlib.loads(path.read_bytes())["ProgramArguments"])
+                else:
+                    self.assertIn("--minimized",path.read_text())
+                preferences.set_login(path, False)
+                self.assertFalse(path.exists())
+                path.write_bytes(b"custom")
+                with self.assertRaises(ValueError):
+                    preferences.set_login(path, False)
+                self.assertEqual(path.read_bytes(),b"custom")
+
+    def test_export_images(self):
+        import reader
+        pics = [("https://dmlive.wiki/a/sample.png", b"first"),
+                ("https://dmlive.wiki/b/sample.png", b"second")]
+        reader.export_images(self.root, pics)
+        self.assertEqual((self.root/"01 - sample.png").read_bytes(), b"first")
+        self.assertEqual((self.root/"02 - sample.png").read_bytes(), b"second")
+        with self.assertRaises(FileExistsError):
+            reader.export_images(self.root, pics[::-1])
+        self.assertEqual((self.root/"01 - sample.png").read_bytes(), b"first")

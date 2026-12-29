@@ -38,7 +38,7 @@ The script creates a Windows x64 MSI and a verified source archive under `dist`.
 
 On Linux or macOS with Python 3.11+ and Tk, run `python3 desktop/checker.py`. Use `python3 -m unittest discover -s desktop` for tests. The desktop edition shares the release version, artwork and tour data. See the [installer workflow](.github/workflows/installers.yml) for the build environments.
 
-Run the Desktop UI checks workflow manually to exercise macOS and Linux with a synthetic collection. The workflow saves window screenshots as artifacts. The desktop-ui-tests branch also publishes the captures to ui-previews. Linux requires Xvfb, ImageMagick, Tk and Pillow. macOS uses AppKit and the Xcode command line tools.
+Run the Desktop UI checks workflow manually to exercise macOS and Linux with a synthetic collection. The workflow checks filtering, header resizing, nested dialog cancellation, Reader zoom and panning, page switching and selective moves. It saves window screenshots as artifacts. Inspect both platforms after switching tabs and opening About and Storage, since a mapped control can still fail to paint. The desktop-ui-tests branch also publishes the captures to ui-previews. Linux requires Xvfb, ImageMagick, Tk and Pillow. macOS uses AppKit and the Xcode command line tools.
 
 ## Publishing installers
 

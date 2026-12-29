@@ -1,4 +1,4 @@
-dmlive Checker 2.12.0   |   Windows x64, x86 and ARM64
+dmlive Checker 2.13.0   |   Windows x64, x86 and ARM64
 =====================================
 
 Getting started
