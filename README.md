@@ -35,7 +35,7 @@ Choose an installer under **[Assets](https://github.com/zzed101/dmlive-Checker/r
 
 | System | File to choose | Installation |
 | --- | --- | --- |
-| Windows 10 or 11, most Intel and AMD PCs | `Windows-x64.msi` | Run the installer and open dmlive Checker from Start. |
+| Windows 10 or 11, most Intel and AMD PCs | `Windows-x64.msi` | Choose an installation folder, click **Install**, then **Finish**. Open dmlive Checker from Start. |
 | Windows on ARM | `Windows-arm64.msi` | Use the native ARM64 installer. |
 | 32-bit Windows 10 | `Windows-x86.msi` | Choose this for a 32-bit operating system. |
 | macOS on Apple silicon or Intel | `macOS-universal.pkg` | Run the package, then open the app in Applications. |
@@ -85,6 +85,8 @@ On Windows, **Folder naming…** previews your own pattern. Try `[%date%] %CITY%
 ### Move existing recordings
 
 Pause downloads, then choose **Settings → Review moves…** on Windows or **Review moves…** in the desktop edition. Compare the current and proposed paths. Only **Move all…** followed by confirmation changes files. The app skips duplicates and does not replace existing items. Confirmed moves take effect immediately, even if you later cancel Settings. Empty parent folders stay in place.
+
+On Windows, **By date** marks a release whose name differs from the current catalog. The artist prefix and date must point to a single concert and tour. Check the proposed destination carefully. This match groups recordings by show without identifying a specific source. After confirmation, successful moves disappear from the list. Skipped entries stay visible with a reason.
 
 ## Offline Reader for Windows
 

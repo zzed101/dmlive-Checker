@@ -63,6 +63,77 @@ def build(exe, arch, output):
     print(package)
 
 
+def wizard(table):
+    table("TextStyle", "TextStyle FaceName Size Color StyleBits", "s72 l32 i2 I4 I2", "TextStyle",
+          [("Body", "Segoe UI", 9, "", 0), ("Title", "Segoe UI", 13, 0x803A58, 1)])
+    dialogs, controls, events = [], [], []
+
+    def page(name, title, first, default, cancel, height=208, modal=True):
+        nonlocal current
+        current = name
+        dialogs.append((name, 50, 50, 380, height, 3 if modal else 1,
+                        "[ProductName] Setup", first, default, cancel))
+        control("Heading", "Text", 18, 14, 346, 25, "{&Title}" + title)
+        control("Rule", "Line", 0, height-41, 380, 1)
+
+    def control(name, kind, x, y, w, h, text="", next_id="", prop="", flags=3):
+        controls.append((current, name, kind, x, y, w, h, flags, prop, text, next_id, ""))
+
+    def button(name, text, x, y, next_id, *actions):
+        control(name, "PushButton", x, y, 70, 19, text, next_id)
+        for i, (event, arg) in enumerate(actions, 1):
+            events.append((current, name, event, arg, "1", i))
+
+    current = ""
+    page("SetupDlg", "Install [ProductName] [ProductVersion]", "Path", "Install", "Cancel")
+    control("Description", "Text", 18, 44, 344, 33,
+            "Close dmlive Checker before installing. Setup installs the app for your Windows account and adds a Start menu shortcut.")
+    control("Label", "Text", 18, 84, 344, 14, "Installation folder")
+    control("Path", "PathEdit", 18, 100, 266, 19, "", "Browse", "INSTALLDIR")
+    button("Browse", "&Browse...", 292, 100, "Install", ("[PICKDIR]", "[INSTALLDIR]"), ("SpawnDialog", "FolderDlg"))
+    control("Hint", "Text", 18, 131, 344, 28,
+            "Choose a writable location. Your recordings and settings stay where they are.")
+    button("Install", "&Install", 216, 178, "Cancel", ("SetTargetPath", "INSTALLDIR"), ("EndDialog", "Return"))
+    button("Cancel", "Cancel", 292, 178, "Path", ("EndDialog", "Exit"))
+
+    page("FolderDlg", "Choose installation folder", "Drives", "OK", "Cancel", 290)
+    control("Drives", "DirectoryCombo", 18, 48, 266, 90, "", "Up", "PICKDIR", 3+131072+262144+524288)
+    button("Up", "&Up", 292, 48, "Folders", ("DirectoryListUp", "0"))
+    control("Folders", "DirectoryList", 18, 73, 344, 135, "", "Path", "PICKDIR")
+    control("Path", "PathEdit", 18, 216, 344, 19, "", "OK", "PICKDIR")
+    button("OK", "OK", 216, 260, "Cancel", ("[INSTALLDIR]", "[PICKDIR]"), ("SetTargetPath", "INSTALLDIR"), ("EndDialog", "Return"))
+    button("Cancel", "Cancel", 292, 260, "Drives", ("EndDialog", "Return"))
+
+    page("ProgressDlg", "[ProductName] Setup", "Progress", "", "", 140, False)
+    control("Info", "Text", 18, 46, 344, 18, "Please wait while Windows applies the changes.")
+    control("Progress", "ProgressBar", 18, 70, 344, 12, flags=65537)
+    table("EventMapping", "Dialog_ Control_ Event Attribute", "s72 s50 s50 s50",
+          "Dialog_ Control_ Event", [("ProgressDlg", "Progress", "SetProgress", "Progress")])
+    for name, title, detail in [
+        ("FinishDlg", "Setup complete", "[FINISHTEXT]"),
+        ("CancelDlg", "Setup canceled", "Run the installer again when you are ready."),
+        ("ErrorDlg", "Setup failed", "Close the app and check that you can write to the installation folder before retrying.")]:
+        page(name, title, "Finish", "Finish", "Finish", 158)
+        control("Info", "Text", 18, 46, 344, 65, detail)
+        button("Finish", "&Finish", 292, 128, "Finish", ("EndDialog", "Return"))
+    table("Dialog", "Dialog HCentering VCentering Width Height Attributes Title Control_First Control_Default Control_Cancel",
+          "s72 i2 i2 i2 i2 I4 L128 s50 S50 S50", "Dialog", dialogs)
+    table("Control", "Dialog_ Control Type X Y Width Height Attributes Property Text Control_Next Help",
+          "s72 s50 s20 i2 i2 i2 i2 I4 S50 L0 S50 L50", "Dialog_ Control", controls)
+    table("ControlEvent", "Dialog_ Control_ Event Argument Condition Ordering",
+          "s72 s50 s50 l255 S255 I2", "Dialog_ Control_ Event Argument Condition", events)
+    table("CustomAction", "Action Type Source Target", "s72 i2 S72 S255", "Action", [
+        ("InstalledText", 51, "FINISHTEXT", "Installation successful. Open dmlive Checker from the Start menu. Installed in [INSTALLDIR]"),
+        ("RemovedText", 51, "FINISHTEXT", "dmlive Checker was removed. Your recordings have been kept.")])
+    table("InstallUISequence", "Action Condition Sequence", "s72 S255 I2", "Action", [
+        ("FindRelatedProducts", "NOT Installed", 25), ("LaunchConditions", "", 100),
+        ("AppSearch", "NOT INSTALLDIR", 400), ("CostInitialize", "", 800), ("FileCost", "", 900),
+        ("CostFinalize", "", 1000), ("MigrateFeatureStates", "", 1200),
+        ("SetupDlg", "NOT Installed", 1250), ("ProgressDlg", "", 1280), ("ExecuteAction", "", 1300),
+        ("InstalledText", 'NOT (REMOVE~="ALL")', 1260), ("RemovedText", 'REMOVE~="ALL"', 1270),
+        ("FinishDlg", "", -1), ("CancelDlg", "", -2), ("ErrorDlg", "", -3)])
+
+
 def populate(db, tmp, platform, arch, size):
     def table(name, columns, types, keys, rows):
         lines = [columns.split(), types.split(), [name] + keys.split()] + list(rows)
@@ -72,6 +143,7 @@ def populate(db, tmp, platform, arch, size):
         path.write_bytes("".join("\t".join(map(str, row)) + "\r\n" for row in lines).encode("ascii"))
         call("DatabaseImportW", db, str(tmp), path.name)
 
+    wizard(table)
     summary = handle("GetSummaryInformationW", db, None, 20)
     for prop, value in {2: "Installation Database", 3: APP, 4: APP, 7: platform + ";1033",
                         9: "{" + str(uuid.uuid4()).upper() + "}", 14: 500, 15: 10, 18: APP}.items():
@@ -86,7 +158,7 @@ def populate(db, tmp, platform, arch, size):
         "ProductCode": guid(arch + "/" + VERSION), "ProductVersion": VERSION,
         "ProductName": APP, "ProductLanguage": 1033, "Manufacturer": APP, "UpgradeCode": upgrade,
         "ARPCOMMENTS": "DM Live recording library and download manager", "ARPURLINFOABOUT": URL,
-        "ARPNOMODIFY": 1, "SecureCustomProperties": "OLDPRODUCTS;NEWERPRODUCTS",
+        "DefaultUIFont": "Body", "ARPNOMODIFY": 1, "SecureCustomProperties": "OLDPRODUCTS;NEWERPRODUCTS;INSTALLDIR",
     }.items())
     table("Directory", "Directory Directory_Parent DefaultDir", "s72 S72 l255", "Directory", [
         ("TARGETDIR", "", "SourceDir"), ("LocalAppDataFolder", "TARGETDIR", "."),
@@ -114,7 +186,15 @@ def populate(db, tmp, platform, arch, size):
               (upgrade, VERSION, "", "", 258, "", "NEWERPRODUCTS")])
     table("LaunchCondition", "Condition Description", "s255 l255", "Condition",
           [("Installed OR NOT NEWERPRODUCTS", "This or a newer version is already installed.")])
-    sequence = {"FindRelatedProducts": 25, "LaunchConditions": 100, "CostInitialize": 800,
+    key = r"Software\dmlive Checker\Setup"
+    table("Registry", "Registry Root Key Name Value Component_", "s72 i2 l255 L255 L0 s72", "Registry",
+          [("Location", 1, key, "Folder", "[INSTALLDIR]", "Checker")])
+    table("Signature", "Signature FileName MinVersion MaxVersion MinSize MaxSize MinDate MaxDate Languages",
+          "s72 s255 S20 S20 I4 I4 I4 I4 S255", "Signature", [])
+    table("RegLocator", "Signature_ Root Key Name Type", "s72 i2 s255 S255 I2", "Signature_",
+          [("PreviousFolder", 1, key, "Folder", 2 if arch == "x86" else 18)])
+    table("AppSearch", "Property Signature_", "s72 s72", "Property Signature_", [("INSTALLDIR", "PreviousFolder")])
+    sequence = {"AppSearch": 400, "RemoveRegistryValues": 2600, "WriteRegistryValues": 5000, "FindRelatedProducts": 25, "LaunchConditions": 100, "CostInitialize": 800,
                 "FileCost": 900, "CostFinalize": 1000, "MigrateFeatureStates": 1200,
                 "InstallValidate": 1400, "InstallInitialize": 1500, "RemoveExistingProducts": 1501,
                 "ProcessComponents": 1600, "UnpublishFeatures": 1800, "RemoveShortcuts": 3200,
@@ -122,7 +202,7 @@ def populate(db, tmp, platform, arch, size):
                 "RegisterUser": 6000, "RegisterProduct": 6100, "PublishFeatures": 6300,
                 "PublishProduct": 6400, "InstallFinalize": 6600}
     table("InstallExecuteSequence", "Action Condition Sequence", "s72 S255 I2", "Action",
-          [(k, "NOT Installed" if k in ("FindRelatedProducts", "RemoveExistingProducts") else "", v)
+          [(k, "NOT INSTALLDIR" if k=="AppSearch" else "NOT Installed" if k in ("FindRelatedProducts", "RemoveExistingProducts") else "", v)
            for k, v in sequence.items()])
     view = handle("DatabaseOpenViewW", db, "INSERT INTO \x60_Streams\x60 (\x60Name\x60, \x60Data\x60) VALUES ('payload.cab', ?)")
     record = MSI.MsiCreateRecord(1)

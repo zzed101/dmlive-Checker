@@ -430,7 +430,7 @@ unsafe fn dialog_enter(data: *mut DialogData, focus: HWND) {
         if GetDlgCtrlID(focus)==manager::LIST as i32 {
             manager::command((*data).hwnd,manager::CHOOSE,BN_CLICKED);
         } else {SendMessageW(focus,BM_CLICK,0,0);}
-    } else if matches!((*data).kind,DialogKind::Report(_)|DialogKind::Review(_)|DialogKind::Update) {
+    } else if matches!((*data).kind,DialogKind::Report(_)|DialogKind::Review(_)|DialogKind::ConfirmMove(_)|DialogKind::Update) {
         if GetDlgCtrlID(focus) != report::BODY as i32 {SendMessageW(focus,BM_CLICK,0,0);}
     } else if (*data).in_subpage || matches!(GetDlgCtrlID(focus) as u32,ID_SET_ABOUT|ID_SET_STORAGE|ID_TOUR_MANAGER|ID_AUTO_TOUR|ID_CONCERT_FOLDERS|ID_NAMING|ID_ORGANIZE|ID_SET_EXTRACT|ID_DELETE_ZIP) {
         if (*data).tab_order.contains(&focus) { SendMessageW(focus, BM_CLICK, 0, 0); }

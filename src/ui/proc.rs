@@ -31,6 +31,7 @@ pub enum DialogKind {
     Settings,
     Naming,
     Update,
+    ConfirmMove(bool),
     Review(Box<dialogs::organize::Review>),
     Report(String),
     Tours(Box<dialogs::manager::Manager>),
@@ -417,6 +418,10 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 match (*ptr).kind {
                     DialogKind::Tours(_) => dialogs::manager::command(hwnd, id, code),
                     DialogKind::Report(_) if code == BN_CLICKED => dialogs::report::command(hwnd, id),
+                    DialogKind::ConfirmMove(_) if code == BN_CLICKED => {
+                        (*ptr).kind=DialogKind::ConfirmMove(id==958);
+                        dialogs::close_dialog(hwnd);
+                    }
                     DialogKind::Update if code == BN_CLICKED => dialogs::update::choose(ptr,id),
                     DialogKind::Review(_) if code == BN_CLICKED => dialogs::organize::command(ptr,id),
                     DialogKind::Naming => dialogs::pattern::command(ptr, id, code),

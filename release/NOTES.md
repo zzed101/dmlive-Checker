@@ -1,9 +1,7 @@
-## Windows folder organization
+## Windows setup and recording folders
 
-- Fixed false “Source changed during review” failures on drives that report different directory sizes during scans and direct lookups.
-- Review moves now compares the recording, current folder and destination side by side. Select a row to see its paths. A green + marks a new level inside the current folder.
-- Confirm or cancel within the themed window. Skipped entries appear first with the reason.
+- Choose where to install dmlive Checker. Setup adds a Start menu shortcut and confirms completion.
+- Review moves now uses a separate confirmation dialog that follows your theme. Completed moves disappear from the list.
+- Older package names and re-transfers can be grouped by artist and date when the concert and tour are unambiguous. Review rows marked **By date** before confirming.
 
-Open **Settings** and select **Review moves** to retry. Existing destinations are never overwritten.
-
-Choose **Windows-x64.msi** for most PCs. Windows x86 and ARM64, universal macOS and Debian/Ubuntu installers are also available. Installers are unsigned.
+Close the app from the tray before installing. Most Windows users should choose **Windows-x64.msi**. Installers are unsigned.

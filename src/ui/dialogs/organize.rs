@@ -86,6 +86,7 @@ struct Item {
     concert:bool,
     stamp:(u64,u64,u64),
     folder:bool,
+    inferred:bool,
 }
 
 fn stamp(meta:&fs::Metadata)->(u64,u64,u64) {
@@ -102,14 +103,29 @@ struct Plan {
 
 fn key(p:&Path)->String {p.to_string_lossy().to_lowercase()}
 
+// Only package-like names qualify. A bare date or a concert folder is never a release.
+fn show_key(stem:&str)->Option<&str> {
+    let n=stem.bytes().take_while(u8::is_ascii_alphabetic).count();
+    if !(2..=10).contains(&n) || !links::wiki_date(stem.as_bytes().get(n..n+10)?) {return None;}
+    let rest=stem.get(n+10..)?.strip_prefix('.')?;
+    (rest.split('.').filter(|s|!s.is_empty()).count()>=2).then_some(&stem[..n+10])
+}
+
 fn plan(o:Options,packages:Vec<(Package,String)>,busy:HashSet<String>)->Plan {
     let mut plan=Plan::default();
     let mut wanted=HashMap::new();
     let root=PathBuf::from(&o.folder);
+    let mut shows:HashMap<String,HashSet<(String,String)>>=HashMap::new();
     for (p,tour) in packages {
         if !links::file_name_ok(&p.name) || !p.name.to_lowercase().ends_with(".zip") {continue;}
         let stem=links::stem_of(&p.name);
-        let event=if o.concert_folders {tours::concert_folder(&p)} else {None};
+        let event=tours::concert_folder(&p);
+        if let (Some(k),Some(title))=(show_key(&stem.to_lowercase()),event.as_ref()) {
+            if !k[k.len()-10..].contains('x') && title.starts_with(&k[k.len()-10..]) {
+                shows.entry(k.into()).or_default().insert((tour.clone(),title.clone()));
+            }
+        }
+        let event=event.filter(|_|o.concert_folders);
         let spec=(p.name.clone(),tour,event);
         wanted.insert((p.name.to_lowercase(),false),spec.clone());
         wanted.insert((stem.to_lowercase(),true),spec);
@@ -130,9 +146,27 @@ fn plan(o:Options,packages:Vec<(Package,String)>,busy:HashSet<String>)->Plan {
             let Ok(meta)=entry.metadata() else {plan.notes.push(format!("Cannot inspect {}",source.display()));continue;};
             if util::is_reparse(meta.file_attributes()) {continue;}
             let folder=meta.is_dir();
-            let Some((name,tour,event))=wanted.get(&(lower,folder)) else {
-                if folder {stack.push(source);}
-                continue;
+            let fallback;
+            let exact=wanted.get(&(lower.clone(),folder));
+            let (name,tour,event)=if let Some(spec)=exact {spec} else {
+                let stem=if folder {Some(lower.as_str())} else {lower.strip_suffix(".zip")};
+                let Some(k)=stem.and_then(show_key) else {
+                    if folder {stack.push(source);}
+                    continue;
+                };
+                let Some(matches)=shows.get(k) else {
+                    let reason=if k[k.len()-10..].contains('x') {"Incomplete date. Check the concert manually."}
+                        else {"No matching artist and date in the catalog."};
+                    plan.notes.push(format!("{} - {reason}",source.display()));
+                    continue;
+                };
+                if matches.len()!=1 {
+                    plan.notes.push(format!("{file} - Several concerts or tours match {k}"));
+                    continue;
+                }
+                let (tour,title)=matches.iter().next().unwrap();
+                fallback=(if folder {format!("{lower}.zip")} else {lower.clone()},tour.clone(),o.concert_folders.then(||title.clone()));
+                &fallback
             };
             if !seen.insert((name.clone(),folder)) {
                 if ambiguous.insert(name.clone()) {plan.notes.push(format!("{name} — multiple copies"));}
@@ -143,6 +177,14 @@ fn plan(o:Options,packages:Vec<(Package,String)>,busy:HashSet<String>)->Plan {
                 Ok(s)=>PathBuf::from(s),
                 Err(e)=>{plan.notes.push(format!("{file} — {e}"));continue;}
             };
+            if o.auto_tour && dest==root && dir!=root {
+                if o.concert_folders && event.is_some() {
+                    let rendered=naming::render(&o.concert_pattern,event.as_ref().unwrap()).ok();
+                    if rendered.as_deref()==dir.file_name().and_then(|v|v.to_str()) {continue;}
+                }
+                plan.notes.push(format!("{file} - Assign a folder for {tour} first"));
+                continue;
+            }
             if let Some(event)=event {
                 match naming::render(&o.concert_pattern,event) {
                     Ok(s)=>dest.push(s),
@@ -159,7 +201,7 @@ fn plan(o:Options,packages:Vec<(Package,String)>,busy:HashSet<String>)->Plan {
                 ambiguous.insert(name.clone());
                 continue;
             }
-            plan.items.push(Item{source,target,name:name.clone(),concert:event.is_some(),stamp:stamp(&meta),folder});
+            plan.items.push(Item{source,target,name:name.clone(),concert:event.is_some(),stamp:stamp(&meta),folder,inferred:exact.is_none()});
         }
     }
     plan.items.retain(|i|!ambiguous.contains(&i.name));
@@ -201,7 +243,7 @@ pub struct Review {
     receiver:Receiver<Plan>,
     items:Vec<Item>,
     pub moving:bool,
-    confirming:bool,
+    notes:Vec<String>,
 }
 
 pub unsafe fn tick(hwnd:HWND) {
@@ -221,11 +263,12 @@ pub unsafe fn tick(hwnd:HWND) {
     let finished=r.moving;
     let issues=plan.notes.len();
     for note in &plan.notes {
-        let (file,reason)=note.split_once(" — ").unwrap_or(("",note));
+        let (file,reason)=note.rsplit_once(" — ").unwrap_or(("",note));
         let short=relative(Path::new(file));
         ctl::list_add_row(list,&["Skipped",&short,"",reason]);
     }
-    for i in &plan.items {
+    SetWindowTextW((*ptr).path_edit,util::wide("").as_ptr());
+    for i in plan.items.iter().filter(|_|!finished) {
         let from=i.source.parent().unwrap();
         let to=i.target.parent().unwrap();
         let current=relative(from);
@@ -234,18 +277,25 @@ pub unsafe fn tick(hwnd:HWND) {
             _=>relative(to)
         };
         let kind=if i.folder {"Folder"} else {"ZIP"};
-        ctl::list_add_row(list,&[if finished {"Moved"} else {kind},&i.source.file_name().unwrap().to_string_lossy(),
+        ctl::list_add_row(list,&[if i.inferred {"By date"} else {kind},&i.source.file_name().unwrap().to_string_lossy(),
             if current.is_empty() {"Recording folder"} else {&current},&target]);
     }
     SendMessageW(list,WM_SETREDRAW,1,0);
     ctl::redraw_columns(list);
-    if issues+plan.items.len()>0 {ctl::list_select_only(list,0);}
-    let note=if finished && issues>0 {"Skipped items are listed first. Resolve the issues, then reopen Review moves."}
-        else if finished {"Finished. Your collection is being rescanned."}
+    if issues>0 || (!finished && !plan.items.is_empty()) {ctl::list_select_only(list,0);}
+    if finished && issues==0 {
+        SetWindowTextW((*ptr).path_edit,util::wide("All listed items moved successfully. No moves remaining.").as_ptr());
+    }
+    ShowWindow((*ptr).ok_button,if finished {SW_HIDE} else {SW_SHOW});
+    let note=if finished && issues>0 {"Only skipped items remain. Resolve the issues, then reopen Review moves."}
+        else if finished {"All moves completed. Your collection is being rescanned."}
         else if plan.items.is_empty() {"No eligible items to move. Check your folder assignments."}
+        else if plan.items.iter().any(|i|i.inferred) {"By date = artist and concert date match. Check these destinations before moving."}
         else {"A + marks a subfolder inside the current folder. Select a row for details."};
     ctl::label_set_text(GetDlgItem(hwnd,NOTE),note);
     let count=plan.items.len();
+    let noun=if count==1 {"item"} else {"items"};
+    let issue=if issues==1 {"issue"} else {"issues"};
     let heading=if r.moving {
         r.moving=false;
         for i in &plan.items {
@@ -260,14 +310,16 @@ pub unsafe fn tick(hwnd:HWND) {
         }
         app().save();
         app().scan(false);
-        format!("Moved {count} items   ·   {} issues",plan.notes.len())
+        format!("Moved {count} {noun}   ·   {issues} {issue}")
     } else {
+        r.notes=plan.notes.clone();
         r.items=plan.items;
-        format!("{count} items to move   ·   {} issues",plan.notes.len())
+        format!("{count} {noun} to move   ·   {issues} {issue}")
     };
     ctl::label_set_text(GetDlgItem(hwnd,HEAD),&format!("{heading}     ·     {}",r.root));
     ctl::set_enabled((*ptr).ok_button,!r.items.is_empty());
     ctl::set_enabled((*ptr).cancel_button,true);
+    if finished {SetFocus((*ptr).cancel_button);}
 
 }
 
@@ -275,28 +327,35 @@ pub unsafe fn command(ptr:*mut DialogData,id:u32) {
     let hwnd=(*ptr).hwnd;
     let DialogKind::Review(ref mut r)=(*ptr).kind else {return;};
     if r.moving {return;}
-    let confirm=GetDlgItem(hwnd,CONFIRM);
-    if id==CLOSE && !r.confirming {close_dialog(hwnd);return;}
-    if r.items.is_empty() {return;}
-    if id==MOVE || id==CLOSE {
-        r.confirming=id==MOVE;
-        let active=r.confirming;
-        ShowWindow(confirm,if active {SW_SHOW} else {SW_HIDE});
-        ShowWindow((*ptr).ok_button,if active {SW_HIDE} else {SW_SHOW});
-        let cancel=(*ptr).cancel_button;
-        ctl::button_label(cancel,if active {"Cancel"} else {"Close"});
-        let prompt=format!("Move {} items now? Canceling Settings afterwards will not undo these moves.",r.items.len());
-        ctl::label_set_text(GetDlgItem(hwnd,NOTE),if active {&prompt} else {"A + marks a subfolder inside the current folder. Select a row for details."});
-        SetFocus(cancel);
-        return;
+    if id==CLOSE {close_dialog(hwnd);return;}
+    if id!=MOVE || r.items.is_empty() {return;}
+    let count=r.items.len();
+    let inferred=r.items.iter().filter(|i|i.inferred).count();
+    let (w,h)=(d(460),d(170));
+    let mut data=Box::new(DialogData::new(w,h));
+    data.kind=DialogKind::ConfirmMove(false);
+    let Ok(dlg)=create_dialog(hwnd,"Confirm move",w,h,data) else {error_box(hwnd,"Could not open confirmation.");return;};
+    let mut layout=Vec::new();
+    let head=if count==1 {"Move 1 item now?".into()} else {format!("Move {count} items now?")};
+    let detail=if inferred==0 {"Existing files will never be replaced.".into()} else {format!("Matched by artist and date only: {inferred}. No files will be replaced.")};
+    for (text,y,bold) in [(head.as_str(),16,true),(detail.as_str(),48,false),("Canceling Settings will not undo these moves.",72,false)] {
+        let label=ctl::new_label(dlg.hwnd,app().inst,0,text,bold,Fg::Ink,LabelBg::Surface,Align::Left,false,0);
+        ctl::place(label,20,y,420,22,A_DEFAULT,&mut layout);
     }
-    if id!=CONFIRM as u32 || !r.confirming {return;}
-    r.confirming=false;
-    ShowWindow(confirm,SW_HIDE);
-    ShowWindow((*ptr).ok_button,SW_SHOW);
-    ctl::button_label((*ptr).cancel_button,"Close");
-    ctl::label_set_text(GetDlgItem(hwnd,NOTE),"Existing files will be left untouched.");
+    for (id,text,x) in [(CONFIRM,"Move",192),(CLOSE as i32,"Cancel",320)] {
+        let b=ctl::new_button(dlg.hwnd,app().inst,id as usize,text,if id==CONFIRM {BtnKind::Primary} else {BtnKind::Normal},false);
+        if id==CONFIRM {(*dlg.data).ok_button=b;} else {(*dlg.data).cancel_button=b;}
+        ctl::place(b,x,122,120,28,A_DEFAULT,&mut layout);
+        (*dlg.data).tab_order.push(b);
+    }
+    proc::set_dialog_layout(dlg.hwnd,layout);
+    apply_title_theme(dlg.hwnd);
+    proc::position_dialog(dlg.hwnd,hwnd,w,h);
+    run_modal(&dlg,(*dlg.data).cancel_button,false);
+    if !matches!((*dlg.data).kind,DialogKind::ConfirmMove(true)) {return;}
+    drop(dlg);
     if app().state.jobs.iter().any(Job::running) {error_box(hwnd,"Pause downloads and try again.");return;}
+    let notes=std::mem::take(&mut r.notes);
     let items=std::mem::take(&mut r.items);
     let root=r.root.clone();
     let (tx,rx)=mpsc::channel();
@@ -307,7 +366,7 @@ pub unsafe fn command(ptr:*mut DialogData,id:u32) {
     ctl::set_enabled((*ptr).cancel_button,false);
     SetTimer(hwnd,TIMER,120,None);
     std::thread::spawn(move || {
-        let mut result=Plan::default();
+        let mut result=Plan{notes,items:vec![]};
         for i in items {
             match move_one(&root,&i) {
                 Ok(())=>result.items.push(i),
@@ -333,7 +392,7 @@ pub unsafe fn show(owner:HWND,o:Options) {
     let (tx,rx)=mpsc::channel();
     let (w,h)=(d(980),d(560));
     let mut data=Box::new(DialogData::new(w,h));
-    data.kind=DialogKind::Review(Box::new(Review{root:o.folder.clone(),receiver:rx,items:vec![],moving:false,confirming:false}));
+    data.kind=DialogKind::Review(Box::new(Review{root:o.folder.clone(),receiver:rx,items:vec![],moving:false,notes:vec![]}));
     let dlg=match create_dialog(owner,"Review moves  ·  dmlive Checker",w,h,data) {
         Ok(d)=>d,Err(e)=>{error_box(owner,&e);return;}
     };
@@ -361,9 +420,9 @@ pub unsafe fn show(owner:HWND,o:Options) {
     ctl::place(body,20,428,940,70,A_BOTTOM|AR,&mut layout);
     (*dlg.data).path_edit=body;
     (*dlg.data).tab_order.push(body);
-    for (id,text,x) in [(MOVE,"Move all…",704),(CONFIRM as u32,"Confirm move",552),(CLOSE,"Close",836)] {
+    for (id,text,x) in [(MOVE,"Move all…",704),(CLOSE,"Close",836)] {
         let b=ctl::new_button(hwnd,inst,id as usize,text,if id==MOVE {BtnKind::Primary} else {BtnKind::Normal},false);
-        if id==CONFIRM as u32 {ShowWindow(b,SW_HIDE);} else if id==MOVE {(*dlg.data).ok_button=b;ctl::set_enabled(b,false);} else {(*dlg.data).cancel_button=b;}
+        if id==MOVE {(*dlg.data).ok_button=b;ctl::set_enabled(b,false);} else {(*dlg.data).cancel_button=b;}
         ctl::place(b,x,512,124,28,A_BOTTOMRIGHT,&mut layout);
         (*dlg.data).tab_order.push(b);
     }
@@ -388,6 +447,23 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    fn legacy_names_require_a_unique_show() {
+        let root=std::env::temp_dir().join(util::guid_hex());
+        fs::create_dir(&root).unwrap();
+        let o=Options{concert_folders:true,folder:root.to_string_lossy().into(),..Default::default()};
+        let pkg=Package{name:"dm1993-07-31.aud.PhongNG.1.RevA.flac1644.zip".into(),title:"1993-07-31 Crystal Palace, London, UK/Source 3".into(),..Default::default()};
+        for f in ["dm1993-07-31.aud.PhongNG.1.flac1644","dm1993-07-31.fm.rework.RevA.flac1644 (re-transfer)","1993-07-31 London"] {fs::create_dir(root.join(f)).unwrap();}
+        let mut catalog=vec![(pkg.clone(),"Tour".into())];
+        let first=plan(o.clone(),catalog.clone(),HashSet::new());
+        assert_eq!(first.items.len(),2);
+        assert!(first.items.iter().all(|i|i.inferred));
+        catalog.push((Package{title:"1993-07-31 Elsewhere, UK/Source 1".into(),name:"dm1993-07-31.aud.other.zip".into(),..pkg},"Tour".into()));
+        let ambiguous=plan(o,catalog,HashSet::new());
+        assert!(ambiguous.items.is_empty());
+        assert_eq!(ambiguous.notes.len(),2);
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn preview_is_read_only_and_moves_do_not_replace_files() {
         let root=std::env::temp_dir().join(util::guid_hex());
