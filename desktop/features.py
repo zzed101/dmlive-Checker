@@ -3,7 +3,7 @@ import re
 from functools import lru_cache
 
 DEFAULT = "%date% %show%"
-COLUMNS = {"Status": 94, "Recording": 406, "Tour": 207, "ZIP package": 355,
+COLUMNS = {"Status": 118, "Recording": 404, "Tour": 239, "ZIP package": 355,
            "Recording type": 136, "File format": 103, "Codec": 92, "Quality": 150}
 
 

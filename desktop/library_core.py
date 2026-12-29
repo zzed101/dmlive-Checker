@@ -204,6 +204,7 @@ def preview(root, records, opts):
                 skipped.append(name)
                 continue
             moves.append((name, p, dest, p.lstat()))
+    moves.sort(key=lambda item: str(item[2]).casefold())
     return moves, skipped
 
 

@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
+import re
 import time
 import threading
 import features
@@ -26,8 +27,8 @@ class Checker:
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.busy = False
         self.win.title(f"{APP} {core.VERSION}")
-        self.win.geometry("1130x655")
-        self.win.minsize(800, 440)
+        self.win.geometry("1160x655")
+        self.win.minsize(940, 470)
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         self.opts = {"root": str(HOME / "Downloads/DM Live"), "routes": {}, "updates": True}
         self.records, self.found = {}, {}
@@ -79,16 +80,21 @@ class Checker:
         ttk.Label(win, textvariable=self.status, padding=(14, 4), anchor="w").pack(side="bottom", fill="x")
         self.table = self.grid(page, features.COLUMNS)
         self.sort = (None, False)
+        self.drag = None
+        self.table.bind("<ButtonPress-1>", self.press)
+        self.table.bind("<ButtonRelease-1>", self.release)
         self.visible = self.opts.get("columns") or list(features.COLUMNS)[:4]
-        self.table["displaycolumns"] = self.visible
         for col in features.COLUMNS:
             self.table.heading(col, command=lambda col=col: self.order(col))
             if col in self.opts.get("widths", {}):
                 self.table.column(col, width=self.opts["widths"][col])
+        self.layout_columns()
         self.table.bind("<Double-1>", lambda e: self.open_page() if self.table.identify_row(e.y) else None)
         for key in ["<Button-3>", "<Control-Button-1>", "<Button-2>"] if sys.platform == "darwin" else ["<Button-3>"]:
             self.table.bind(key, self.menu)
         self.paused = threading.Event()
+        if self.opts["queue"]:
+            self.paused.set()
         self.active = None
         self.progress = ""
         self.error = ""
@@ -128,6 +134,8 @@ class Checker:
                         bordercolor=self.line, lightcolor=self.line, darkcolor=self.line,
                         troughcolor=self.paper, arrowcolor=self.ink, selectbackground=self.accent,
                         selectforeground="white", insertcolor=self.ink)
+        style.configure("TCheckbutton", indicatorbackground=self.paper, indicatorforeground=self.ink,
+                        indicatormargin=(1, 2, 6, 2))
         style.configure("TButton", padding=(9, 5), background=self.button)
         style.configure("Active.TButton", background=self.accent, foreground="white")
         style.configure("Treeview", background=self.paper, rowheight=25)
@@ -137,6 +145,9 @@ class Checker:
                       foreground=[("disabled", "#88868f"), ("active", "white")])
         style.map("TCombobox", fieldbackground=[("readonly", self.paper)], foreground=[("readonly", self.ink)])
         style.map("Treeview", background=[("selected", self.accent)], foreground=[("selected", "white")])
+        style.map("TCheckbutton", indicatorbackground=[("selected", self.accent), ("!selected", self.paper)],
+                  indicatorforeground=[("selected", "white")], foreground=[("disabled", "#88868f")],
+                  background=[("active", self.bg)])
         for option, color in [("background", self.paper), ("foreground", self.ink),
                               ("selectBackground", self.accent), ("selectForeground", "white")]:
             self.win.option_add("*Listbox." + option, color)
@@ -155,6 +166,8 @@ class Checker:
             table[key] = bar.set
             bar.pack(side=side, fill=fill)
         table.pack(fill="both", expand=True)
+        last = list(columns)[-1]
+        table.column(last, stretch=True, minwidth=min(330, columns[last]))
         table.tag_configure("odd", background=self.stripe)
         table.bind("<Command-a>" if sys.platform == "darwin" else "<Control-a>",
                    lambda _: table.selection_set(table.get_children()))
@@ -165,6 +178,24 @@ class Checker:
             page.pack_forget()
             self.tabs[i].configure(style="Active.TButton" if i == index else "TButton")
         self.pages[index].pack(fill="both", expand=True)
+
+    def layout_columns(self):
+        for col in features.COLUMNS:
+            last = col == self.visible[-1]
+            self.table.column(col, stretch=last, minwidth=min(features.COLUMNS[col], 300) if last else 70)
+        self.table["displaycolumns"] = self.visible
+
+    def press(self, event):
+        self.drag = self.table.identify_column(event.x) if self.table.identify_region(event.x, event.y) == "heading" else None
+
+    def release(self, event):
+        origin, self.drag = self.drag, None
+        dest = self.table.identify_column(event.x)
+        if origin and dest and origin != dest and self.table.identify_region(event.x, event.y) == "heading":
+            self.visible.insert(int(dest[1:])-1, self.visible.pop(int(origin[1:])-1))
+            self.layout_columns()
+            self.opts["columns"] = self.visible
+            self.save()
 
     def menu(self, event):
         menu = tk.Menu(self.win, tearoff=False)
@@ -177,7 +208,7 @@ class Checker:
                     self.visible.remove(col)
                 else:
                     self.visible.append(col)
-                self.table["displaycolumns"] = self.visible
+                self.layout_columns()
                 self.opts["columns"] = self.visible
                 self.save()
             for col in features.COLUMNS:
@@ -250,7 +281,8 @@ class Checker:
         paths = self.found.get(name, [])
         types = {("ZIP" if p.name == name else "Folder") for p in paths} or {"Missing"}
         status = ("New · " if name in self.opts["unread"] else "") + " + ".join(sorted(types))
-        return (status, title, core.event(name, title)[0] or "—", name, *features.properties(name))
+        display = re.sub(r"^(\d{4}-\d\d-\d\d) (.+)/Source (\d+)", r"\1 · S\3 · \2", title)
+        return (status, display, core.event(name, title)[0] or "—", name, *features.properties(name))
 
     def render(self, *_):
         chosen = self.table.selection()
@@ -270,6 +302,8 @@ class Checker:
         for i, values in enumerate(rows):
             self.table.insert("", "end", iid=values[3], values=values, tags=("odd",) if i % 2 else ())
         self.table.selection_set([n for n in chosen if self.table.exists(n)])
+        if self.table.selection():
+            self.table.see(self.table.selection()[0])
         self.tabs[0].configure(text=f"Recordings   {len(self.records):,}")
         count = len(self.filters)
         self.filter_btn.configure(text=f"Filters ({count})…" if count else "Filters…")
@@ -364,6 +398,8 @@ class Checker:
             page = self.records[name][2]
             if page.isdigit():
                 webbrowser.open(core.WIKI + "/w/index.php?curid=" + page)
+            else:
+                messagebox.showinfo(APP, "No wiki article is linked to this ZIP yet.")
 
     def open_folder(self):
         path = self.root
@@ -455,7 +491,7 @@ class Checker:
     def preview(self, result):
         moves, skipped = result
         w = self.dialog("Review moves")
-        w.geometry("990x510")
+        w.geometry("1080x540")
         w.minsize(750, 360)
         heading = ttk.Label(w)
         heading.pack(anchor="w", pady=(0, 9))
@@ -463,7 +499,7 @@ class Checker:
         buttons.pack(side="bottom", fill="x", pady=(12, 0))
         detail = ttk.Label(w, wraplength=870)
         detail.pack(side="bottom", fill="x", pady=(8, 0))
-        table = self.grid(w, {"Type": 84, "Recording": 280, "Current folder": 205, "Destination": 370})
+        table = self.grid(w, {"Type": 84, "Recording": 308, "Current folder": 200, "Destination": 424})
 
         def refresh(message=""):
             table.delete(*table.get_children())
@@ -532,13 +568,21 @@ class Checker:
         w = tk.Toplevel(owner or self.win, padx=18, pady=16, background=self.bg)
         w.transient(owner or self.win)
         w.title(title)
+        previous = self.win.grab_current()
         w.grab_set()
+        if previous:
+            def restore(event):
+                if event.widget == w and previous.winfo_exists():
+                    previous.grab_set()
+            w.bind("<Destroy>", restore)
         w.bind("<Escape>", lambda _: w.destroy())
         return w
 
     def read(self, name, concert):
-        row = self.records[name]
-        self.run("Opening article…", lambda: reader.fetch(STORE, row, concert),
+        self.read_by_row(self.records[name], concert)
+
+    def read_by_row(self, row, concert, refresh=False):
+        self.run("Opening article…", lambda: reader.fetch(STORE, row, concert, refresh),
                  lambda article: reader.show(self, article))
 
 
@@ -550,7 +594,7 @@ class Checker:
         w = self.dialog("Settings")
         opts = self.opts.copy()
         pref = ttk.Frame(w)
-        pref.pack(side="bottom", fill="x", pady=(14, 0))
+        pref.pack(fill="x", pady=(0, 14))
         ttk.Button(pref, text="About", command=self.about).pack(side="left")
         ttk.Label(pref, text="Check every").pack(side="left", padx=(15, 5))
         minutes = tk.StringVar(value=str(opts.get("minutes", 60)))
@@ -653,6 +697,9 @@ class Checker:
             except OSError as e:
                 messagebox.showerror(APP, str(e), parent=w)
                 return
+            if self.opts["queue"] and base.resolve() != self.root:
+                messagebox.showerror(APP, "Finish or clear the download queue before changing folders.", parent=w)
+                return
             self.opts.update(theme=theme.get(), minutes=int(minutes.get()), pattern=pattern.get())
             self.theme()
             for table in (self.table, self.jobs):
@@ -669,7 +716,7 @@ class Checker:
         ttk.Button(actions, text="Choose folder…", command=assign).pack(side="left")
         ttk.Button(actions, text="Find folders", command=detect).pack(side="left", padx=4)
         ttk.Button(actions, text="Clear", command=lambda: (routes.pop(tour.get(), None), refresh())).pack(side="left", padx=6)
-        ttk.Button(actions, text="Save", command=save).pack(side="right")
+        ttk.Button(actions, text="Save", style="Active.TButton", command=save).pack(side="right")
         ttk.Button(actions, text="Cancel", command=w.destroy).pack(side="right", padx=6)
 
     def about(self):

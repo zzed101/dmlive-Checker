@@ -26,7 +26,11 @@ jobs:
       - if: runner.os == 'Linux'
         run: xvfb-run -a /usr/bin/python3 desktop/ui_check.py
       - if: runner.os == 'macOS'
-        run: python desktop/ui_check.py
+        run: |
+          python desktop/ui_check.py
+          mkdir -p "$RUNNER_TEMP/icons/Resources"
+          swift scripts/logo.swift assets/dm-live-logo-check.svg "$RUNNER_TEMP/icons"
+          iconutil -c icns "$RUNNER_TEMP/icons/Checker.iconset"
       - uses: actions/upload-artifact@v4
         with:
           name: screenshots-${{ runner.os }}
@@ -49,7 +53,10 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch origin ui-previews
+          mv previews "$RUNNER_TEMP/captures"
           git switch -c ui-previews FETCH_HEAD
-          git add -- previews/screenshots-{Linux,macOS}/{recordings,downloads,settings,review,light}.png
+          mkdir -p previews
+          cp -R "$RUNNER_TEMP/captures/." previews/
+          git add -- previews/screenshots-{Linux,macOS}/{recordings,downloads,settings,review,light,filters}.png
           git diff --cached --quiet || git commit -m "Capture Tk windows from ${GITHUB_SHA}"
           git push origin HEAD:ui-previews

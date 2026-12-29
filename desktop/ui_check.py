@@ -88,6 +88,9 @@ with checker.core.staging(tempfile.gettempdir()) as tmp:
     app.show(1)
     snap(win, "downloads")
     app.show(0)
+    app.filter_dialog()
+    snap(win.grab_current(), "filters")
+    win.grab_current().destroy()
     app.settings()
     settings = win.grab_current()
     snap(settings, "settings")
@@ -114,6 +117,7 @@ with checker.core.staging(tempfile.gettempdir()) as tmp:
     app.table.tag_configure("odd", background=app.stripe)
     app.render()
     snap(win, "light")
+    app.table.selection_set(next(iter(app.records)))
     assert not errors, errors
     app.close()
 

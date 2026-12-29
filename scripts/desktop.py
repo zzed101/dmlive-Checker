@@ -62,7 +62,7 @@ Architecture: all
 Section: sound
 Priority: optional
 Maintainer: dmlive Checker <zzed101@users.noreply.github.com>
-Depends: python3 (>= 3.10), python3-tk, xdg-utils, ca-certificates
+Depends: python3 (>= 3.10), python3-tk, python3-pil, xdg-utils, ca-certificates
 Homepage: https://github.com/zzed101/dmlive-Checker
 Description: Manage recordings from the DM Live wiki
  Compare the wiki catalogue with a local collection, queue downloads
