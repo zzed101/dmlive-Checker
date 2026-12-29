@@ -1,10 +1,9 @@
-Choose an installer from **Assets**. Most Windows PCs use **Windows-x64.msi**. Windows x86 and ARM64, macOS for Apple silicon and Intel (.pkg) and Debian/Ubuntu (.deb) packages are also included. The installers are unsigned. Use SHA256SUMS.txt to check your download.
+## Windows folder organization
 
-- Compare a local collection with DM Live and download selected sources.
-- Use **Review moves…** to organize existing ZIPs and extracted folders by tour and concert.
-- Optionally delete newly downloaded ZIPs after every extracted file passes a size and CRC-32 check.
-- Check for future software releases in **About**. Automatic checks can be disabled.
+- Fixed false “Source changed during review” failures on drives that report different directory sizes during scans and direct lookups.
+- Review moves now compares the recording, current folder and destination side by side. Select a row to see its paths. A green + marks a new level inside the current folder.
+- Confirm or cancel within the themed window. Skipped entries appear first with the reason.
 
-Windows includes the offline Reader, advanced filters and resumable download queue. The smaller macOS and Linux edition includes catalogue checks, search, downloads, verified extraction and manual folder assignments. It opens wiki pages in the browser.
+Open **Settings** and select **Review moves** to retry. Existing destinations are never overwritten.
 
-[Installation and feature guide](https://github.com/zzed101/dmlive-Checker#install)
+Choose **Windows-x64.msi** for most PCs. Windows x86 and ARM64, universal macOS and Debian/Ubuntu installers are also available. Installers are unsigned.

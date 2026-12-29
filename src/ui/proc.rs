@@ -780,6 +780,9 @@ pub mod dispatch {
             }
             return 0;
         }
+        if hdr.idFrom as u32==dialogs::organize::LIST {
+            return dialogs::organize::notify(from,code,lp);
+        }
         if from != a.items && from != a.jobs {
             return 0;
         }

@@ -11,6 +11,72 @@ pub const TIMER:usize = 952;
 const MOVE:u32=953;
 const CLOSE:u32=954;
 const HEAD:i32=955;
+const NOTE:i32=956;
+pub const LIST:u32=957;
+const CONFIRM:i32=958;
+
+pub unsafe fn notify(list:HWND,code:u32,lp:LPARAM)->LRESULT {
+    if code==LVN_ITEMCHANGED {
+        let n=&*(lp as *const NMLISTVIEW);
+        if n.uNewState & LVIS_SELECTED != 0 && n.uOldState & LVIS_SELECTED==0 {
+            let mut cells=Vec::new();
+            for col in 1..4 {
+                let mut buf=vec![0u16;32768];
+                let mut cell=LVITEMW::default();
+                cell.pszText=buf.as_mut_ptr();
+                cell.cchTextMax=buf.len() as i32;
+                cell.iSubItem=col;
+                SendMessageW(list,LVM_GETITEMTEXTW,n.iItem as usize,&mut cell as *mut _ as LPARAM);
+                cells.push(util::from_wide(&buf));
+            }
+            let detail=GetDlgItem(GetParent(list),report::BODY as i32);
+            let text=if cells[1].is_empty() {
+                format!("Skipped    {}\r\nReason     {}",cells[0],cells[2])
+            } else {
+                let current=if cells[1]=="Recording folder" {PathBuf::new()} else {PathBuf::from(&cells[1])};
+                let dest=match cells[2].strip_prefix("+  ") {
+                    Some(child)=>current.join(child),None=>PathBuf::from(&cells[2])
+                };
+                format!("From     {}\r\nTo          {}",current.join(&cells[0]).display(),dest.join(&cells[0]).display())
+            };
+            SetWindowTextW(detail,util::wide(&text).as_ptr());
+        }
+    }
+    if code==NM_CUSTOMDRAW {
+        let nm=&mut *(lp as *mut NMLVCUSTOMDRAW);
+        if nm.nmcd.dwDrawStage==CDDS_PREPAINT {
+            ctl::begin_list_paint(list);
+            return CDRF_NOTIFYITEMDRAW as LRESULT;
+        }
+        if nm.nmcd.dwDrawStage==CDDS_ITEMPREPAINT {
+            let row=nm.nmcd.dwItemSpec;
+            let selected=SendMessageW(list,LVM_GETITEMSTATE,row,LVIS_SELECTED as LPARAM)!=0;
+            let p=pal();
+            let bg=if selected {p.select} else if row%2==0 {p.paper} else {p.alternate};
+            let mut rect=ctl::list_item_rect(list,row as i32);
+            rect.left=0;
+            rect.right=box_of(list).right;
+            fill_rect(nm.nmcd.hdc,&rect,bg);
+            let mut buf=[0u16;1024];
+            for slot in 0..4 {
+                let mut rc=ctl::list_cell_rect(list,rect,slot);
+                rc.left+=d(5);rc.right-=d(5);
+                if rc.left>=rc.right || rc.right<=0 || rc.left>=rect.right {continue;}
+                let mut cell=LVITEMW::default();
+                cell.pszText=buf.as_mut_ptr();
+                cell.cchTextMax=buf.len() as i32;
+                cell.iSubItem=slot as i32;
+                let len=SendMessageW(list,LVM_GETITEMTEXTW,row,&mut cell as *mut _ as LPARAM);
+                let text=String::from_utf16_lossy(&buf[..len.max(0) as usize]);
+                let color=if selected {p.ink} else if slot==0 && text=="Skipped" {p.amber}
+                    else if slot==2 {p.muted} else if slot==3 && text.starts_with("+  ") {p.green} else {p.ink};
+                draw_text(nm.nmcd.hdc,&text,rc,color,false,Align::Left,true);
+            }
+            return CDRF_SKIPDEFAULT as LRESULT;
+        }
+    }
+    0
+}
 
 #[derive(Debug)]
 struct Item {
@@ -23,7 +89,9 @@ struct Item {
 }
 
 fn stamp(meta:&fs::Metadata)->(u64,u64,u64) {
-    (meta.creation_time(),meta.last_write_time(),meta.file_size())
+    // Enumeration can report 0 for a directory whose direct query returns
+    // an allocation size (e.g. 4096 on a network share).
+    (meta.creation_time(),meta.last_write_time(),if meta.is_dir(){0}else{meta.file_size()})
 }
 
 #[derive(Default)]
@@ -105,8 +173,14 @@ fn move_one(root:&str,item:&Item)->Result<(),String> {
     let rel=parent.strip_prefix(root).map_err(|_|"Outside collection")?;
     if !rel.as_os_str().is_empty() {state::tour_destination(root,rel)?;}
     let meta=fs::symlink_metadata(&item.source).map_err(|e|e.to_string())?;
-    if meta.is_dir()!=item.folder || util::is_reparse(meta.file_attributes()) || stamp(&meta)!=item.stamp {
-        return Err("Source changed during review".into());
+    if util::is_reparse(meta.file_attributes()) || meta.is_dir()!=item.folder {
+        return Err("The item is now a link or has changed type. Check it in Explorer.".into());
+    }
+    let current=stamp(&meta);
+    if current!=item.stamp {
+        let reason=if current.0!=item.stamp.0 {"Creation time changed"}
+            else if current.2!=item.stamp.2 {"ZIP size changed"} else {"Last modified time changed"};
+        return Err(format!("{reason}. Close any apps editing this item and review again."));
     }
     let dir=item.target.parent().ok_or("Missing destination")?;
     let mut job=Job::new(String::new(),item.name.clone(),dir.to_string_lossy().into_owned(),false);
@@ -127,6 +201,7 @@ pub struct Review {
     receiver:Receiver<Plan>,
     items:Vec<Item>,
     pub moving:bool,
+    confirming:bool,
 }
 
 pub unsafe fn tick(hwnd:HWND) {
@@ -140,7 +215,36 @@ pub unsafe fn tick(hwnd:HWND) {
     };
     KillTimer(hwnd,TIMER);
     let relative = |p:&Path| p.strip_prefix(&r.root).unwrap_or(p).display().to_string();
-    let mut body=format!("Recording folder   {}\r\n\r\n",r.root);
+    let list=GetDlgItem(hwnd,LIST as i32);
+    SendMessageW(list,WM_SETREDRAW,0,0);
+    ctl::list_clear(list);
+    let finished=r.moving;
+    let issues=plan.notes.len();
+    for note in &plan.notes {
+        let (file,reason)=note.split_once(" — ").unwrap_or(("",note));
+        let short=relative(Path::new(file));
+        ctl::list_add_row(list,&["Skipped",&short,"",reason]);
+    }
+    for i in &plan.items {
+        let from=i.source.parent().unwrap();
+        let to=i.target.parent().unwrap();
+        let current=relative(from);
+        let target=match to.strip_prefix(from) {
+            Ok(child) if from!=Path::new(&r.root)=>format!("+  {}",child.display()),
+            _=>relative(to)
+        };
+        let kind=if i.folder {"Folder"} else {"ZIP"};
+        ctl::list_add_row(list,&[if finished {"Moved"} else {kind},&i.source.file_name().unwrap().to_string_lossy(),
+            if current.is_empty() {"Recording folder"} else {&current},&target]);
+    }
+    SendMessageW(list,WM_SETREDRAW,1,0);
+    ctl::redraw_columns(list);
+    if issues+plan.items.len()>0 {ctl::list_select_only(list,0);}
+    let note=if finished && issues>0 {"Skipped items are listed first. Resolve the issues, then reopen Review moves."}
+        else if finished {"Finished. Your collection is being rescanned."}
+        else if plan.items.is_empty() {"No eligible items to move. Check your folder assignments."}
+        else {"A + marks a subfolder inside the current folder. Select a row for details."};
+    ctl::label_set_text(GetDlgItem(hwnd,NOTE),note);
     let count=plan.items.len();
     let heading=if r.moving {
         r.moving=false;
@@ -152,33 +256,46 @@ pub unsafe fn tick(hwnd:HWND) {
                     j.concert=i.concert;
                 }
             }
-            body.push_str(&format!("Moved   {}\r\n",relative(&i.target)));
+
         }
         app().save();
         app().scan(false);
         format!("Moved {count} items   ·   {} issues",plan.notes.len())
     } else {
-        for i in &plan.items {
-            body.push_str(&format!("{}\r\n   →   {}\r\n\r\n",relative(&i.source),relative(&i.target)));
-        }
         r.items=plan.items;
-        if count==0 {body.push_str("No matching recordings need to move.\r\n");}
         format!("{count} items to move   ·   {} issues",plan.notes.len())
     };
-    if !plan.notes.is_empty() {body.push_str("\r\nSkipped\r\n"); body.push_str(&plan.notes.join("\r\n"));}
-    ctl::label_set_text(GetDlgItem(hwnd,HEAD),&heading);
+    ctl::label_set_text(GetDlgItem(hwnd,HEAD),&format!("{heading}     ·     {}",r.root));
     ctl::set_enabled((*ptr).ok_button,!r.items.is_empty());
     ctl::set_enabled((*ptr).cancel_button,true);
-    SetWindowTextW((*ptr).path_edit,util::wide(&body).as_ptr());
+
 }
 
 pub unsafe fn command(ptr:*mut DialogData,id:u32) {
     let hwnd=(*ptr).hwnd;
-    if id==CLOSE {close_dialog(hwnd);return;}
-    if id!=MOVE {return;}
     let DialogKind::Review(ref mut r)=(*ptr).kind else {return;};
-    if r.moving || r.items.is_empty() {return;}
-    if !confirm(hwnd,&format!("Move all {} listed items now? These moves take effect even if you cancel Settings. Existing files will never be replaced.",r.items.len())) {return;}
+    if r.moving {return;}
+    let confirm=GetDlgItem(hwnd,CONFIRM);
+    if id==CLOSE && !r.confirming {close_dialog(hwnd);return;}
+    if r.items.is_empty() {return;}
+    if id==MOVE || id==CLOSE {
+        r.confirming=id==MOVE;
+        let active=r.confirming;
+        ShowWindow(confirm,if active {SW_SHOW} else {SW_HIDE});
+        ShowWindow((*ptr).ok_button,if active {SW_HIDE} else {SW_SHOW});
+        let cancel=(*ptr).cancel_button;
+        ctl::button_label(cancel,if active {"Cancel"} else {"Close"});
+        let prompt=format!("Move {} items now? Canceling Settings afterwards will not undo these moves.",r.items.len());
+        ctl::label_set_text(GetDlgItem(hwnd,NOTE),if active {&prompt} else {"A + marks a subfolder inside the current folder. Select a row for details."});
+        SetFocus(cancel);
+        return;
+    }
+    if id!=CONFIRM as u32 || !r.confirming {return;}
+    r.confirming=false;
+    ShowWindow(confirm,SW_HIDE);
+    ShowWindow((*ptr).ok_button,SW_SHOW);
+    ctl::button_label((*ptr).cancel_button,"Close");
+    ctl::label_set_text(GetDlgItem(hwnd,NOTE),"Existing files will be left untouched.");
     if app().state.jobs.iter().any(Job::running) {error_box(hwnd,"Pause downloads and try again.");return;}
     let items=std::mem::take(&mut r.items);
     let root=r.root.clone();
@@ -214,9 +331,9 @@ pub unsafe fn show(owner:HWND,o:Options) {
     let packages=a.state.packages.iter().map(|p|(p.clone(),a.sources.resolve(p).tour.to_owned())).collect();
     let busy=a.state.jobs.iter().filter(|j|!j.finished()).map(|j|j.name.to_lowercase()).collect();
     let (tx,rx)=mpsc::channel();
-    let (w,h)=(d(760),d(460));
+    let (w,h)=(d(980),d(560));
     let mut data=Box::new(DialogData::new(w,h));
-    data.kind=DialogKind::Review(Box::new(Review{root:o.folder.clone(),receiver:rx,items:vec![],moving:false}));
+    data.kind=DialogKind::Review(Box::new(Review{root:o.folder.clone(),receiver:rx,items:vec![],moving:false,confirming:false}));
     let dlg=match create_dialog(owner,"Review moves  ·  dmlive Checker",w,h,data) {
         Ok(d)=>d,Err(e)=>{error_box(owner,&e);return;}
     };
@@ -225,36 +342,52 @@ pub unsafe fn show(owner:HWND,o:Options) {
     resizable(hwnd,owner,w,h);
     let mut layout=Vec::new();
     for (id,text,y,bold) in [(HEAD,"Checking existing recordings…",13,true),
-        (0,"Review the current and proposed paths below. ZIPs and extracted folders are counted separately.",40,false)] {
+        (NOTE,"Looking for ZIPs and extracted folders…",40,false)] {
         let label=ctl::new_label(hwnd,inst,id as usize,text,bold,if bold {Fg::Ink} else {Fg::Muted},
             LabelBg::Surface,Align::Left,false,0);
-        ctl::place(label,20,y,720,22,A_ACROSS,&mut layout);
+        ctl::place(label,20,y,940,22,A_ACROSS,&mut layout);
     }
+    let list=ctl::new_fastlist(hwnd,inst,LIST as usize,ctl::ListKind::Review,
+        &[("Type",86),("Recording",300),("Current folder",220),("Destination / reason",310)]);
+    SetWindowLongW(list,GWL_STYLE,GetWindowLongW(list,GWL_STYLE)|LVS_SINGLESEL as i32);
+    ctl::place(list,20,73,940,345,A_FULL,&mut layout);
+    (*dlg.data).tab_order.push(list);
     let body=CreateWindowExW(0,util::wide("EDIT").as_ptr(),std::ptr::null(),
         WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|WS_BORDER|(ES_READONLY|ES_MULTILINE|ES_AUTOVSCROLL) as u32,
         0,0,0,0,hwnd,report::BODY as usize as HMENU,inst,std::ptr::null());
     SendMessageW(body,WM_SETFONT,font(false) as usize,0);
     SendMessageW(body,EM_SETMARGINS,3,(d(10)|(d(10)<<16)) as LPARAM);
     apply_era_theme(body);
-    ctl::place(body,20,77,720,319,A_FULL,&mut layout);
+    ctl::place(body,20,428,940,70,A_BOTTOM|AR,&mut layout);
     (*dlg.data).path_edit=body;
     (*dlg.data).tab_order.push(body);
-    for (id,text,x) in [(MOVE,"Move all…",484),(CLOSE,"Close",616)] {
+    for (id,text,x) in [(MOVE,"Move all…",704),(CONFIRM as u32,"Confirm move",552),(CLOSE,"Close",836)] {
         let b=ctl::new_button(hwnd,inst,id as usize,text,if id==MOVE {BtnKind::Primary} else {BtnKind::Normal},false);
-        if id==MOVE {(*dlg.data).ok_button=b;ctl::set_enabled(b,false);} else {(*dlg.data).cancel_button=b;}
-        ctl::place(b,x,412,124,28,A_BOTTOMRIGHT,&mut layout);
+        if id==CONFIRM as u32 {ShowWindow(b,SW_HIDE);} else if id==MOVE {(*dlg.data).ok_button=b;ctl::set_enabled(b,false);} else {(*dlg.data).cancel_button=b;}
+        ctl::place(b,x,512,124,28,A_BOTTOMRIGHT,&mut layout);
         (*dlg.data).tab_order.push(b);
     }
     proc::set_dialog_layout(hwnd,layout);
     apply_title_theme(hwnd);
     SetTimer(hwnd,TIMER,120,None);
     std::thread::spawn(move ||{let _=tx.send(plan(o,packages,busy));});
-    run_modal(&dlg,(*dlg.data).cancel_button,false);
+    run_modal(&dlg,list,false);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn directory_allocation_is_ignored_but_zip_length_is_checked() {
+        let root=std::env::temp_dir().join(util::guid_hex());
+        fs::create_dir(&root).unwrap();
+        let file=root.join("one.zip");
+        fs::write(&file,b"data").unwrap();
+        assert_eq!(stamp(&fs::symlink_metadata(&root).unwrap()).2,0);
+        assert_eq!(stamp(&fs::symlink_metadata(&file).unwrap()).2,4);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn preview_is_read_only_and_moves_do_not_replace_files() {
         let root=std::env::temp_dir().join(util::guid_hex());

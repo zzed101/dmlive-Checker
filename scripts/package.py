@@ -14,7 +14,7 @@ SOURCE_FILES = (
     "BUILD.md", ".gitignore", "scripts/package.py", "src/ui/tours.tsv",
     "scripts/msi.py", "scripts/desktop.py", "desktop/checker.py", "desktop/library_core.py",
     "desktop/test_library.py", ".github/workflows/installers.yml", "release/VERSION", "release/NOTES.md",
-    "assets/app.ico", "assets/app.manifest", "assets/app.rc", "assets/mark.png",
+    "assets/dm-live-logo-check.svg", "assets/app.ico", "assets/app.manifest", "assets/app.rc", "assets/mark.png",
 )
 
 

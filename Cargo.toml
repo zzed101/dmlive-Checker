@@ -1,6 +1,6 @@
 [package]
 name = "dmlive-checker"
-version = "2.11.0"
+version = "2.11.1"
 edition = "2021"
 description = "Manage, download and organize recordings from the DM Live wiki"
 build = "build.rs"

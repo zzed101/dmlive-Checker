@@ -1233,7 +1233,7 @@ pub fn select_all_list(kind: Option<ListKind>) {
                     a.rebuilding = false;
                     a.job_selected();
                 }
-                None => {}
+                Some(ListKind::Review) | None => {}
             }
         }
     }
@@ -1255,7 +1255,7 @@ pub fn on_list_resized(kind: Option<ListKind>) {
         match kind {
             Some(ListKind::Catalog) => a.columns(),
             Some(ListKind::Jobs) => a.job_columns(),
-            None => {}
+            Some(ListKind::Review) | None => {}
         }
     }
 }

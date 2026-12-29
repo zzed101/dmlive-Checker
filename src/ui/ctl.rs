@@ -37,6 +37,7 @@ pub struct ComboInfo {
 pub enum ListKind {
     Catalog,
     Jobs,
+    Review,
 }
 
 pub struct EditInfo {
@@ -463,7 +464,10 @@ unsafe extern "system" fn list_sub(
         }
         m if m == WM_APP + 5 => {
             let kind = CTL.with(|c| c.borrow().lists.get(&key(hwnd)).copied());
-            super::app::on_list_resized(kind);
+            if kind==Some(ListKind::Review) {
+                let w=box_of(hwnd).right.max(d(820));
+                list_set_columns(hwnd,&[d(86),w*32/100,w*24/100,w-w*32/100-w*24/100-d(86)]);
+            } else {super::app::on_list_resized(kind);}
             0
         }
         WM_KEYDOWN => {
@@ -1008,7 +1012,7 @@ pub unsafe fn new_fastlist(
     let hdr = SendMessageW(h, LVM_GETHEADER, 0, 0) as HWND;
     if !hdr.is_null() {
         SendMessageW(hdr, WM_SETFONT, font(true) as usize, 1);
-        SetWindowSubclass(hdr, Some(header_sub), 3, 0);
+        if kind!=ListKind::Review {SetWindowSubclass(hdr, Some(header_sub), 3, 0);}
         SetWindowLongW(hdr, GWL_STYLE, GetWindowLongW(hdr, GWL_STYLE) | HDS_FULLDRAG as i32);
     }
     CTL.with(|c| {
