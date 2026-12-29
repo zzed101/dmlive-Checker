@@ -41,8 +41,8 @@ class SameHost(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def request(url):
-    return build_opener(SameHost).open(Request(url, headers={"User-Agent": "dmlive-Checker/" + VERSION}), timeout=30)
+def request(url, **headers):
+    return build_opener(SameHost).open(Request(url, headers={"User-Agent": "dmlive-Checker/" + VERSION, **headers}), timeout=30)
 
 
 def latest():
@@ -299,16 +299,73 @@ def download(root, name, row, opts, progress=None):
     target.mkdir(exist_ok=True)
     with staging(dir=target) as tmp:
         path = Path(tmp) / "download"
-        with request(url) as src, path.open("xb") as dst:
-            while chunk := src.read(256 * 1024):
-                dst.write(chunk)
-                if progress:
-                    progress(dst.tell(), int(src.headers.get("Content-Length", 0)))
-            if src.headers.get("Content-Length") and dst.tell() != int(src.headers["Content-Length"]):
-                raise ValueError("Incomplete download")
+        transfer(url, path, opts.get("connections", 1), progress)
         with zipfile.ZipFile(path) as z:
             if not z.infolist():
                 raise ValueError("Empty archive")
         move(path, target / name)
     if opts.get("extract"):
         extract(target / name, opts.get("delete"))
+
+
+def transfer(url, path, connections, progress):
+    """Split only when the server provides ranges and a strong entity tag."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Lock
+    from urllib.error import HTTPError
+
+    lanes = max(1, min(4, int(connections)))
+    received = 0
+    lock = Lock()
+    def report(count, total):
+        nonlocal received
+        with lock:
+            received += count
+            if progress:
+                progress(received, total)
+
+    def single():
+        with request(url) as src, path.open("xb") as dst:
+            total = int(src.headers.get("Content-Length", 0))
+            if src.status != 200:
+                raise ValueError("Expected a complete download")
+            while chunk := src.read(256 * 1024):
+                dst.write(chunk)
+                report(len(chunk), total)
+            if total and dst.tell() != total:
+                raise ValueError("Incomplete download")
+
+    if lanes == 1:
+        return single()
+    try:
+        with request(url, Range="bytes=0-0") as probe:
+            match = re.fullmatch(r"bytes 0-0/(\d+)", probe.headers.get("Content-Range", ""))
+            tag = probe.headers.get("ETag", "")
+            safe = probe.status == 206 and match and re.fullmatch('"[^"]+"', tag) and probe.read(2).__len__() == 1
+    except HTTPError as exc:
+        if exc.code not in (400, 416):
+            raise
+        safe = False
+    if not safe or int(match[1]) < 4 * 1024 * 1024:
+        return single()
+    total = int(match[1])
+    path.touch(exist_ok=False)
+
+    def part(i):
+        start, end = total*i//lanes, total*(i+1)//lanes-1
+        bounds = f"{start}-{end}"
+        with request(url, **{"Range":"bytes="+bounds, "If-Range":tag}) as src, path.open("r+b") as dst:
+            if (src.status != 206 or src.headers.get("ETag") != tag or
+                    src.headers.get("Content-Range") != f"bytes {bounds}/{total}"):
+                raise ValueError("The server changed the recording during download.")
+            dst.seek(start)
+            while chunk := src.read(256 * 1024):
+                if dst.tell()+len(chunk) > end+1:
+                    raise ValueError("Invalid range")
+                dst.write(chunk)
+                report(len(chunk), total)
+            if dst.tell() != end+1:
+                raise ValueError("Incomplete range")
+    with ThreadPoolExecutor(max_workers=lanes) as workers:
+        list(workers.map(part, range(lanes)))
+

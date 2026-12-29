@@ -95,7 +95,7 @@ Categories=AudioVideo;Audio;
 </component>""")
     data = stage / "usr/share/dmlive-checker"
     data.mkdir()
-    for path in FILES + ["desktop/checker.py", "desktop/library_core.py", "desktop/features.py", "desktop/reader.py"]:
+    for path in FILES + ["desktop/checker.py", "desktop/library_core.py", "desktop/features.py", "desktop/reader.py", "desktop/widgets.py", "desktop/transfers.py", "desktop/preferences.py"]:
         shutil.copyfile(ROOT / path, data / Path(path).name)
     stage.chmod(0o755)
     subprocess.run(["dpkg-deb", "--root-owner-group", "--build", stage, deb], check=True)

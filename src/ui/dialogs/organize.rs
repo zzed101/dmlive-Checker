@@ -9,6 +9,7 @@ use std::sync::mpsc::{self,Receiver};
 
 pub const TIMER:usize = 952;
 const MOVE:u32=953;
+const SELECTED:u32=959;
 const CLOSE:u32=954;
 const HEAD:i32=955;
 const NOTE:i32=956;
@@ -18,6 +19,13 @@ const CONFIRM:i32=958;
 pub unsafe fn notify(list:HWND,code:u32,lp:LPARAM)->LRESULT {
     if code==LVN_ITEMCHANGED {
         let n=&*(lp as *const NMLISTVIEW);
+        let parent=GetParent(list);
+        let button=GetDlgItem(parent,SELECTED as i32);
+        if !button.is_null() && IsWindowEnabled(list)!=0 {
+            let first=GetPropW(list,util::wide("FirstMove").as_ptr()) as usize;
+            let any=SendMessageW(list,LVM_GETNEXTITEM,first.wrapping_sub(1),LVNI_SELECTED as LPARAM)>=0;
+            ctl::set_enabled(button,any);
+        }
         if n.uNewState & LVIS_SELECTED != 0 && n.uOldState & LVIS_SELECTED==0 {
             let mut cells=Vec::new();
             for col in 1..4 {
@@ -262,13 +270,16 @@ pub unsafe fn tick(hwnd:HWND) {
     ctl::list_clear(list);
     let finished=r.moving;
     let issues=plan.notes.len();
+    let pending=if finished {&r.items} else {&plan.items};
+    SetPropW(list,util::wide("FirstMove").as_ptr(),issues as _);
+    ctl::set_enabled(list,true);
     for note in &plan.notes {
         let (file,reason)=note.rsplit_once(" — ").unwrap_or(("",note));
         let short=relative(Path::new(file));
         ctl::list_add_row(list,&["Skipped",&short,"",reason]);
     }
     SetWindowTextW((*ptr).path_edit,util::wide("").as_ptr());
-    for i in plan.items.iter().filter(|_|!finished) {
+    for i in pending {
         let from=i.source.parent().unwrap();
         let to=i.target.parent().unwrap();
         let current=relative(from);
@@ -282,20 +293,27 @@ pub unsafe fn tick(hwnd:HWND) {
     }
     SendMessageW(list,WM_SETREDRAW,1,0);
     ctl::redraw_columns(list);
-    if issues>0 || (!finished && !plan.items.is_empty()) {ctl::list_select_only(list,0);}
-    if finished && issues==0 {
+    let remaining=pending.len();
+    let selected=GetDlgItem(hwnd,SELECTED as i32);
+    ctl::set_enabled(selected,false);
+    if !finished && remaining>0 {ctl::list_select_only(list,issues as i32);}
+    if finished && remaining==0 && issues==0 {
         SetWindowTextW((*ptr).path_edit,util::wide("All listed items moved successfully. No moves remaining.").as_ptr());
     }
-    ShowWindow((*ptr).ok_button,if finished {SW_HIDE} else {SW_SHOW});
-    let note=if finished && issues>0 {"Only skipped items remain. Resolve the issues, then reopen Review moves."}
-        else if finished {"All moves completed. Your collection is being rescanned."}
-        else if plan.items.is_empty() {"No eligible items to move. Check your folder assignments."}
-        else if plan.items.iter().any(|i|i.inferred) {"By date = artist and concert date match. Check these destinations before moving."}
-        else {"A + marks a subfolder inside the current folder. Select a row for details."};
+    for button in [selected,(*ptr).ok_button] {
+        ShowWindow(button,if remaining==0 {SW_HIDE} else {SW_SHOW});
+    }
+    let note=if remaining>0 {
+        if pending.iter().any(|i|i.inferred) {"Ctrl or Shift selects multiple rows. Check matches marked By date before moving."}
+        else {"Use Ctrl or Shift to select multiple rows. A + marks a subfolder inside the current folder."}
+    } else if issues>0 {"Only skipped items remain. Resolve the issues, then reopen Review moves."}
+    else if finished {"All moves completed. Your collection is being rescanned."}
+    else {"No eligible items to move. Check your folder assignments."};
     ctl::label_set_text(GetDlgItem(hwnd,NOTE),note);
     let count=plan.items.len();
     let noun=if count==1 {"item"} else {"items"};
     let issue=if issues==1 {"issue"} else {"issues"};
+    r.notes=plan.notes;
     let heading=if r.moving {
         r.moving=false;
         for i in &plan.items {
@@ -310,9 +328,8 @@ pub unsafe fn tick(hwnd:HWND) {
         }
         app().save();
         app().scan(false);
-        format!("Moved {count} {noun}   ·   {issues} {issue}")
+        format!("Moved {count} {noun}   ·   {remaining} remaining   ·   {issues} {issue}")
     } else {
-        r.notes=plan.notes.clone();
         r.items=plan.items;
         format!("{count} {noun} to move   ·   {issues} {issue}")
     };
@@ -328,15 +345,22 @@ pub unsafe fn command(ptr:*mut DialogData,id:u32) {
     let DialogKind::Review(ref mut r)=(*ptr).kind else {return;};
     if r.moving {return;}
     if id==CLOSE {close_dialog(hwnd);return;}
-    if id!=MOVE || r.items.is_empty() {return;}
-    let count=r.items.len();
-    let inferred=r.items.iter().filter(|i|i.inferred).count();
+    if !matches!(id,MOVE|SELECTED) || r.items.is_empty() {return;}
+    let list=GetDlgItem(hwnd,LIST as i32);
+    let indices:HashSet<usize>=if id==MOVE {(0..r.items.len()).collect()} else {
+        ctl::list_selected(list).into_iter().filter_map(|row|row.checked_sub(r.notes.len()))
+            .filter(|&n|n<r.items.len()).collect()
+    };
+    let count=indices.len();
+    if count==0 {return;}
+    let inferred=indices.iter().filter(|&&n|r.items[n].inferred).count();
     let (w,h)=(d(460),d(170));
     let mut data=Box::new(DialogData::new(w,h));
     data.kind=DialogKind::ConfirmMove(false);
     let Ok(dlg)=create_dialog(hwnd,"Confirm move",w,h,data) else {error_box(hwnd,"Could not open confirmation.");return;};
     let mut layout=Vec::new();
-    let head=if count==1 {"Move 1 item now?".into()} else {format!("Move {count} items now?")};
+    let noun=if count==1 {"item"} else {"items"};
+    let head=if id==SELECTED {format!("Move {count} selected {noun}?")} else {format!("Move all {count} listed {noun}?")};
     let detail=if inferred==0 {"Existing files will never be replaced.".into()} else {format!("Matched by artist and date only: {inferred}. No files will be replaced.")};
     for (text,y,bold) in [(head.as_str(),16,true),(detail.as_str(),48,false),("Canceling Settings will not undo these moves.",72,false)] {
         let label=ctl::new_label(dlg.hwnd,app().inst,0,text,bold,Fg::Ink,LabelBg::Surface,Align::Left,false,0);
@@ -356,7 +380,12 @@ pub unsafe fn command(ptr:*mut DialogData,id:u32) {
     drop(dlg);
     if app().state.jobs.iter().any(Job::running) {error_box(hwnd,"Pause downloads and try again.");return;}
     let notes=std::mem::take(&mut r.notes);
-    let items=std::mem::take(&mut r.items);
+    let mut items=Vec::with_capacity(count);
+    for (index,item) in std::mem::take(&mut r.items).into_iter().enumerate() {
+        if indices.contains(&index) {items.push(item);} else {r.items.push(item);}
+    }
+    ctl::set_enabled(list,false);
+    ctl::set_enabled(GetDlgItem(hwnd,SELECTED as i32),false);
     let root=r.root.clone();
     let (tx,rx)=mpsc::channel();
     r.receiver=rx;
@@ -408,7 +437,6 @@ pub unsafe fn show(owner:HWND,o:Options) {
     }
     let list=ctl::new_fastlist(hwnd,inst,LIST as usize,ctl::ListKind::Review,
         &[("Type",86),("Recording",300),("Current folder",220),("Destination / reason",310)]);
-    SetWindowLongW(list,GWL_STYLE,GetWindowLongW(list,GWL_STYLE)|LVS_SINGLESEL as i32);
     ctl::place(list,20,73,940,345,A_FULL,&mut layout);
     (*dlg.data).tab_order.push(list);
     let body=CreateWindowExW(0,util::wide("EDIT").as_ptr(),std::ptr::null(),
@@ -420,9 +448,9 @@ pub unsafe fn show(owner:HWND,o:Options) {
     ctl::place(body,20,428,940,70,A_BOTTOM|AR,&mut layout);
     (*dlg.data).path_edit=body;
     (*dlg.data).tab_order.push(body);
-    for (id,text,x) in [(MOVE,"Move all…",704),(CLOSE,"Close",836)] {
-        let b=ctl::new_button(hwnd,inst,id as usize,text,if id==MOVE {BtnKind::Primary} else {BtnKind::Normal},false);
-        if id==MOVE {(*dlg.data).ok_button=b;ctl::set_enabled(b,false);} else {(*dlg.data).cancel_button=b;}
+    for (id,text,x) in [(SELECTED,"Move selected…",572),(MOVE,"Move all…",704),(CLOSE,"Close",836)] {
+        let b=ctl::new_button(hwnd,inst,id as usize,text,if id==SELECTED {BtnKind::Primary} else {BtnKind::Normal},false);
+        if id==SELECTED {ctl::set_enabled(b,false);} else if id==MOVE {(*dlg.data).ok_button=b;ctl::set_enabled(b,false);} else {(*dlg.data).cancel_button=b;}
         ctl::place(b,x,512,124,28,A_BOTTOMRIGHT,&mut layout);
         (*dlg.data).tab_order.push(b);
     }

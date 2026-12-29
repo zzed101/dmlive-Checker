@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import ctypes
 import checker
+from widgets import Button
 
 out = Path("screenshots").resolve()
 out.mkdir(exist_ok=True)
@@ -24,7 +25,8 @@ def snap(window, name):
     if sys.platform == "darwin":
         assert capture(window.title().encode(), bytes(path))
     elif sys.platform == "win32":
-        return
+        from PIL import ImageGrab
+        ImageGrab.grab(window=window.winfo_id()).save(path)
     else:
         subprocess.run(["import", "-window", str(window.winfo_id()), str(path)], check=True)
     assert path.stat().st_size > 4000, path
@@ -35,7 +37,7 @@ def button(window, title):
         for child in parent.winfo_children():
             yield child
             yield from children(child)
-    return next(b for b in children(window) if isinstance(b, checker.ttk.Button) and b["text"] == title)
+    return next(b for b in children(window) if isinstance(b, Button) and b.caption == title)
 
 
 def wait():
@@ -51,9 +53,9 @@ with checker.core.staging(tempfile.gettempdir()) as tmp:
     win.report_callback_exception = lambda *exc: errors.append(exc)
     app = checker.Checker(win, None)
     root = Path(tmp).resolve()
+    app.store = root / ".storage"
     app.opts.update(root=str(root), concert=True, theme="Dark")
     app.theme()
-    app.table.tag_configure("odd", background=app.stripe)
     for date, venue in [
         ("2024-04-08", "Lanxess-Arena, Cologne, Germany"),
         ("2024-04-05", "Lanxess-Arena, Cologne, Germany"),
@@ -73,8 +75,8 @@ with checker.core.staging(tempfile.gettempdir()) as tmp:
             elif len(app.records) % 3 == 1:
                 (root / name[:-4]).mkdir()
     app.opts["unread"] = list(app.records)[:2]
-    app.opts["queue"] = [n for i,n in enumerate(app.records) if i % 3 == 1][:2]
-    app.paused.set()
+    app.queue.names.extend([n for i,n in enumerate(app.records) if i % 3 == 1][:2])
+    app.queue.paused.update(app.queue.names)
     app.found = checker.core.scan(root, app.records)
     app.render()
     app.mode.set("ZIP")
@@ -83,18 +85,34 @@ with checker.core.staging(tempfile.gettempdir()) as tmp:
     app.query.set("Paris")
     assert len(app.table.get_children()) == 2
     app.query.set("")
-    app.table.selection_set(next(iter(app.records)))
     snap(win, "recordings")
     app.show(1)
     snap(win, "downloads")
     app.show(0)
     app.filter_dialog()
-    snap(win.grab_current(), "filters")
-    win.grab_current().destroy()
+    snap(win, "filters")
+    app.filter_dialog()
     app.settings()
     settings = win.grab_current()
     snap(settings, "settings")
-    settings.destroy()
+    for caption, name in [("About","about"),("Storage","storage")]:
+        button(settings, caption).invoke()
+        snap(settings, name)
+        button(next(p for p in settings.winfo_children() if p.winfo_children() and any(
+            isinstance(child,Button) and child.caption=="Back" for child in p.winfo_children())), "Back").invoke()
+    for caption, name in [("Manage tour folders…","tours"),("Folder naming…","naming")]:
+        button(settings,caption).invoke()
+        win.update()
+        sub=win.grab_current()
+        snap(sub,name)
+        button(sub,"Cancel").invoke()
+        win.update()
+        assert win.grab_current()==settings
+    button(settings,"Cancel").invoke()
+    win.update()
+    app.add_link()
+    snap(win.grab_current(),"add")
+    win.grab_current().destroy()
     app.order("Recording")
     assert app.table.get_children()[0].startswith("dm2024-02-06")
     app.order("Recording")
@@ -131,7 +149,6 @@ with checker.core.staging(tempfile.gettempdir()) as tmp:
     w.destroy()
     app.opts["theme"] = "Light"
     app.theme()
-    app.table.tag_configure("odd", background=app.stripe)
     app.render()
     snap(win, "light")
     app.table.selection_set(next(iter(app.records)))

@@ -13,7 +13,7 @@
 
 </div>
 
-**dmlive Checker** compares your local collection with the [DM Live wiki](https://dmlive.wiki/). Find missing recordings, download individual sources and group them by tour and concert. On Windows, you can also read concert notes and browse photos offline.
+**dmlive Checker** compares your local collection with the [DM Live wiki](https://dmlive.wiki/). Find missing recordings, download individual sources and group them by tour and concert. Read source notes and browse photos offline.
 
 ## Table of contents
 
@@ -24,7 +24,7 @@
 - [Download and extract](#download-and-extract)
 - [Organize by tour and concert](#organize-by-tour-and-concert)
   - [Move existing recordings](#move-existing-recordings)
-- [Offline Reader for Windows](#offline-reader-for-windows)
+- [Offline Reader](#offline-reader)
 - [Software updates](#software-updates)
 - [Privacy and credits](#privacy-and-credits)
 - [Build from source](BUILD.md)
@@ -45,9 +45,13 @@ These installers are unsigned. Windows or macOS may display a publisher warning 
 
 ### Platform differences
 
-**Windows** has the full native application, including the offline Reader, advanced filters, customizable columns, resumable downloads, automatic tour folder detection, folder naming patterns and tray notifications.
+All editions support multi-selection, search, filters, a download queue, verified extraction, concert naming patterns, tour assignments and the Reader. Each edition keeps its own settings.
 
-**macOS and Linux** have a smaller desktop edition. It checks the wiki at launch and hourly, searches and filters the collection, downloads selected packages in sequence, verifies extractions and organizes files by tour and concert. Assign tours manually in Settings. It opens pages in your browser and uses a separate settings file. The Windows-only features above are not included.
+**Windows** adds tray notifications, parallel transfers, recovery of partial downloads, additional technical columns and automatic synchronization of the offline library.
+
+**macOS and Linux** download one recording at a time. Pause and resume while the app is running. If you quit, the queue is saved and unfinished files restart from the beginning. Open a Reader article once to save it for offline use.
+
+[macOS screenshots](https://github.com/zzed101/dmlive-Checker/tree/707808bd98f8858b7229911a01e3324144f6e87f/previews/screenshots-macOS) · [Linux screenshots](https://github.com/zzed101/dmlive-Checker/tree/707808bd98f8858b7229911a01e3324144f6e87f/previews/screenshots-Linux)
 
 ### First check
 
@@ -60,13 +64,13 @@ The checker recognizes a ZIP by its original filename. For an extracted copy, ke
 
 ## Find a recording
 
-On Windows, try **Missing → Filters → Audience** and select a tour. Type a city in the search bar. The choices adapt to the results. Collapsing the filter panel keeps the selection active.
+Try **Missing → Filters → Audience** and select a tour. Type a city in the search bar. On macOS and Linux use **Apply** to confirm filter choices or **Reset** to clear them.
 
-Right-click a heading to choose columns. Drag headings to reorder, drag dividers to resize and click a heading to sort. Your layout is saved separately for Recordings and Downloads.
+Right-click a heading to choose columns. Drag headings to reorder, drag dividers to resize and click a heading to sort. The app remembers your Recordings layout. Windows also saves your Downloads layout.
 
-- **File format** and **Codec** describe the distributed files. **Source format** describes the original medium when known. **Quality** summarizes available resolution or bitrate information.
+- **File format** and **Codec** describe the distributed files. On Windows, **Source format** describes the original medium when known. **Quality** summarizes available resolution or bitrate information.
 - **No tour** covers standalone releases such as demo tapes. **Unknown** means there was insufficient information to assign a tour.
-- **Zipped size** uses the wiki listing. An extracted folder provides the local unzipped size when available. Treat estimates as guides.
+- On Windows, **Zipped size** uses the wiki listing. An extracted folder provides the local unzipped size when available. Treat estimates as guides.
 
 ## Download and extract
 
@@ -74,29 +78,37 @@ By default the ZIP stays intact. Enable **Extract downloads** for automatic extr
 
 On Windows, set the number of simultaneous files and connections on **Downloads**. Pause and resume there. Resuming from a partial file requires server support. Settings for new jobs do not silently change queued destinations. **Add link…** accepts a wiki source page or a direct ZIP URL. Only queue files you have permission to download.
 
+On macOS and Linux, **Add link…** accepts a direct DM Live ZIP URL. Select a row on **Downloads** and choose **Remove selected** to stop a transfer or remove a waiting item.
+
 ## Organize by tour and concert
 
 Open **Settings → Manage tour folders…** on Windows. Review the suggested matches or double-click a tour to assign an existing subfolder. Enable **Automatically move release to tour folder** to use those assignments for new downloads. Unassigned tours use the recording folder.
 
+On macOS and Linux, open **Settings** and choose **Find folders** or select a tour and click **Choose folder…**. Save your assignments before reviewing moves.
+
 **Use concert folders** groups sources by show. It works independently or inside assigned tours. The ZIP goes into its final location before extraction. For example, two Rose Bowl sources can share the folder `1988-06-18 Rose Bowl, Pasadena, CA, USA`.
 
-On Windows, **Folder naming…** previews your own pattern. Try `[%date%] %CITY%{, %state%} - %venue%` for a bracketed date and uppercase city. Braces omit a segment when its field is empty.
+On Windows, **Folder naming…** previews your own pattern. On other platforms edit **Concert folder pattern** in Settings. Try `[%date%] %CITY%{, %state%} - %venue%` for a bracketed date and uppercase city. Braces omit a segment when its field is empty.
 
 ### Move existing recordings
 
-Pause downloads, then choose **Settings → Review moves…** on Windows or **Review moves…** in the desktop edition. Compare the current and proposed paths. Only **Move all…** followed by confirmation changes files. The app skips duplicates and does not replace existing items. Confirmed moves take effect immediately, even if you later cancel Settings. Empty parent folders stay in place.
+When transfers finish, open **Settings → Review moves…** on Windows or **Review moves…** on macOS and Linux. Compare the current and proposed paths. Use Ctrl-click (Command-click on Mac) for individual rows or Shift-click for a range. Choose **Move selected…** and check the count before confirming. **Move all…** includes every eligible row, including those outside the selection.
 
-On Windows, **By date** marks a release whose name differs from the current catalog. The artist prefix and date must point to a single concert and tour. Check the proposed destination carefully. This match groups recordings by show without identifying a specific source. After confirmation, successful moves disappear from the list. Skipped entries stay visible with a reason.
+The app skips duplicates and never replaces an existing item. Confirmed moves take effect immediately, even if you later cancel Settings. Empty parent folders stay in place.
 
-## Offline Reader for Windows
+**By date** marks a release whose name differs from the current catalog. The artist prefix and date must point to a single concert and tour. Check the proposed destination carefully. This match groups recordings by show without identifying a specific source. After confirmation, successful moves disappear from the list. Skipped entries stay visible with a reason.
 
-Right-click a recording and choose **Read recording info** for that source or **Read concert info** for its parent show. Switch between pages, browse the gallery, zoom with the wheel and drag to pan. Save a picture, export all images or save the article as Markdown. Open the original page for embedded media and full credits.
+## Offline Reader
 
-The Reader stores pages and shared images locally and checks for revisions. Click the status line for pending pages and failures. **Settings → Storage** shows disk usage and lets you compact the database. Closing the main window keeps the app in the tray. Choose **Exit** from the tray menu before backing up `%LOCALAPPDATA%\dmlive Checker`.
+Right-click a recording and choose **Read recording info** for that source or **Read concert info** for its parent show. On macOS and Linux, the Reader caches the article and supported wiki images on first use. Choose **Refresh** to request the latest revision. Click an image to enlarge or save it, or use **Save Markdown…** for the article.
+
+**Windows** lets you switch between pages, browse the gallery, zoom with the wheel and drag to pan. Save a picture, export all images or save the article as Markdown. Open the original page for embedded media and full credits.
+
+The Windows Reader stores pages and shared images locally and checks for revisions. Click the status line for pending pages and failures. **Settings → Storage** shows disk usage and lets you compact the database. Closing the main window keeps the app in the tray. Choose **Exit** from the tray menu before backing up `%LOCALAPPDATA%\dmlive Checker`.
 
 ## Software updates
 
-Open **Settings → About → Check for updates** on Windows or **About** on macOS and Linux. Automatic software checks use GitHub’s latest stable release at startup and daily. Turn them off in About on Windows or Settings on the desktop edition.
+Open **Settings → About → Check for updates**. Automatic software checks use GitHub’s latest stable release at startup and daily. Turn them off in About on Windows or Settings on the desktop edition.
 
 - **Update** downloads the Windows MSI for your architecture, checks it against the release checksum and asks before closing the app. On macOS and Linux it opens the release for manual installation.
 - **Skip this version** suppresses automatic reminders for that release. A manual check still finds it.

@@ -489,7 +489,11 @@ unsafe extern "system" fn list_sub(
                 }
             }
             if ctrl && wp == VK_A as usize {
-                super::app::select_all_list(kind);
+                if kind==Some(ListKind::Review) {
+                    list_select_all(hwnd);
+                } else {
+                    super::app::select_all_list(kind);
+                }
                 return 0;
             }
             if ctrl && wp == VK_C as usize && kind == Some(ListKind::Catalog) {

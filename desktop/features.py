@@ -90,3 +90,49 @@ def suggestions(base, tours):
         if len(matches) == 1:
             result[tour] = matches[0].name
     return {tour: path for tour, path in result.items() if list(result.values()).count(path) == 1}
+
+
+def size(n):
+    if n is None:
+        return "Unknown"
+    if n < 1024:
+        return f"{n} B"
+    return f"{n/2**30:.2f} GB" if n >= 2**30 else f"{n/2**20:.2f} MB"
+
+
+def band(n):
+    if not n:
+        return "Unknown"
+    for limit, name in [(100, "Under 100 MB"), (500, "100–<500 MB"), (1024, "500 MB–<1 GB"), (5120, "1–<5 GB")]:
+        if n < limit * 2**20:
+            return name
+    return "5 GB or more"
+
+
+def medium(name):
+    tokens = re.split("[._ -]", name.casefold())
+    for tag in ("Cassette", "DAT", "MiniDV", "MiniDisc", "Tape", "VHS", "Betacam", "Hi8"):
+        if tag.lower() in tokens:
+            return tag
+    return "Unknown"
+
+
+def folder_sizes(pending):
+    import os
+    from zipfile import ZipFile, BadZipFile
+    result = {}
+    for key, paths in pending.items():
+        result[key] = None
+        try:
+            directory = next((p for p in paths if p.is_dir()), None)
+            if directory:
+                def fail(e):
+                    raise e
+                result[key] = sum(os.stat(os.path.join(root, f), follow_symlinks=False).st_size
+                                  for root, _, files in os.walk(directory, onerror=fail) for f in files)
+            elif paths:
+                with ZipFile(paths[0]) as z:
+                    result[key] = sum(i.file_size for i in z.infolist())
+        except (OSError, BadZipFile):
+            pass
+    return result
