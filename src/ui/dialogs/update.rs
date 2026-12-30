@@ -179,7 +179,7 @@ pub fn ready(result:Result<PathBuf,String>) {
 }
 
 pub unsafe fn install(hwnd:HWND) {
-    if modal_active() || app().editing || app().quitting {return;}
+    if modal_active() || organize::busy() || app().editing || app().quitting {return;}
     KillTimer(hwnd,TIMER_INSTALL);
     let Some(path)=PENDING.with(|p|p.take()) else {return;};
     if !confirm(hwnd,"Close dmlive Checker and start the verified installer? Active downloads will pause.") {

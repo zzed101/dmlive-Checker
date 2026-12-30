@@ -1,25 +1,17 @@
-## dmlive Checker 2.16.0
+## dmlive Checker 2.17.0
 
-### Collection-wide extraction
+### Browse during extraction
 
-Choose **Recordings → Find and extract ZIPs…** to review archives across your recording folder and all its subfolders. The scan starts immediately. Search filters, the selected rows and the Downloads history do not limit it.
+Minimize **Find and extract ZIPs** or switch back to the main window. You can search recordings, check downloads and open the Reader while the batch runs. Choose **Find and extract ZIPs** again to return to the same batch.
 
-Use **Extract selected** for a batch or **Extract all** for every eligible ZIP. Existing output folders are skipped.
+To exit early, choose **Stop after ZIP** and wait for the current archive to finish.
 
-> [!WARNING]
-> The scan includes ZIPs outside the wiki index. Check the list and the **Delete ZIP after extraction** setting before confirming. With deletion enabled, the app verifies the extracted files before removing each ZIP.
+### Offline Reader on macOS and Linux
 
-### Installation and updates
+After a successful wiki check, the app saves source and concert pages and supported images in the background. You no longer have to open each page first. Click the status line to check progress before going offline.
 
-Quit the running app first. On Windows, choose **Exit** from the tray icon. Download one installer from **Assets** below. Your recording folder and settings stay in place.
+The first sync can take time and use substantial bandwidth. Later checks compare page revisions and retry incomplete images. Your existing Reader cache stays in place.
 
-- **Windows** — Most PCs use **Windows-x64.msi**. Choose **arm64** for Windows on ARM or **x86** for 32-bit Windows. Open the MSI, choose the installation folder and optional desktop shortcut, then click **Install**. The Start menu entry is always included.
-- **macOS** — Open the universal **.pkg** and follow Installer. Launch the app from Applications.
-- **Debian or Ubuntu** — Open the **.deb** in your software installer. Find **dmlive Checker** in the applications menu.
+### Installation
 
-Installers are unsigned. The source archives are for developers.
-
-### Other changes
-
-- The macOS and Linux clients recognize additional microphone labels in audience recording filenames.
-- The [user guide](https://github.com/zzed101/dmlive-Checker/blob/v2.16.0/DOCS.md) covers matching, download recovery, extraction, folder naming and offline reading.
+Quit the app first. On Windows, choose **Exit** from the tray menu. Under **Assets**, open the MSI for your Windows processor, the universal macOS package or the Debian package for Debian and Ubuntu. Installers are unsigned.

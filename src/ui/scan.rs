@@ -260,6 +260,12 @@ impl App {
     }
 
     pub fn start_quit(&mut self) {
+        unsafe {
+            if dialogs::organize::busy() {
+                dialogs::info_box(self.hwnd,"Finish extraction or choose Stop after ZIP before exiting.");
+                return;
+            }
+        }
         if self.quitting || self.editing {
             return;
         }

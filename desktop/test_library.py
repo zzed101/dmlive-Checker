@@ -18,6 +18,45 @@ class Collection(unittest.TestCase):
         with ZipFile(self.path, "w") as archive:
             archive.writestr("a/b.txt", b"sample")
 
+    def test_offline_sync(self):
+        import reader, io, json
+        from urllib.parse import parse_qs, urlsplit
+        row = self.records[self.name]
+        concert = reader.title(row, True)
+        rev, fail = 1, True
+        parsed = []
+        def request(url):
+            if url.endswith("photo.jpg"):
+                if fail:
+                    raise OSError("offline")
+                return io.BytesIO(b"image")
+            params = parse_qs(urlsplit(url).query)
+            if params["action"] == ["query"]:
+                self.assertEqual(params["titles"][0].split("|"), [self.title, concert])
+                data = {"query":{"pages":[{"title":self.title,"lastrevid":rev},
+                                          {"title":concert,"lastrevid":2}]}}
+            else:
+                source = "pageid" in params
+                parsed.append(source)
+                data = {"parse":{"revid":rev if source else 2,
+                                 "text":f'<p>Notes {rev}</p><img src="/photo.jpg">'}}
+            return io.BytesIO(json.dumps(data).encode())
+        sync = reader.Offline()
+        with patch.object(core,"request",request), patch.object(sync.stop,"wait",return_value=False):
+            sync.sync(self.root,[row,row])
+            self.assertEqual(len(sync.issues),2)
+            fail = False
+            sync.sync(self.root,[row])
+            self.assertFalse(sync.issues)
+            rev = 3
+            sync.sync(self.root,[row])
+            self.assertEqual(parsed,[True,False,True])
+        with patch.object(core,"request",side_effect=AssertionError("network used")):
+            for parent,notes in [(True,"Notes 1"),(False,"Notes 3")]:
+                article = reader.fetch(self.root,row,parent)
+                self.assertEqual(article[2],notes)
+                self.assertEqual(article[3][0][1],b"image")
+
     def test_extract_and_verify(self):
         core.extract(self.path, True)
         self.assertFalse(self.path.exists())

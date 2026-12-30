@@ -1751,6 +1751,11 @@ fn ui_bulk_zip_review_and_retry_all() {
         let dlg=wait_for_dialog(pid).unwrap();
         let list=need_child(dlg,957);
         assert!(wait_until(5000,||lv_count(list)==2));
+        assert!(enabled(hwnd));
+        assert!(unsafe {GetWindow(dlg,GW_OWNER)}.is_null());
+        send_cmd(hwnd,ID_TAB_DL,0);
+        assert!(wait_until(2000,||unsafe{IsWindowVisible(need_child(hwnd,ID_JOBS))!=0}));
+        send_cmd(hwnd,ID_TAB_REC,0);
         for (cmd,answer) in [(959,954),(959,958),(953,958)] {
             send_cmd(dlg,cmd,0);
             let mut confirm=std::ptr::null_mut();

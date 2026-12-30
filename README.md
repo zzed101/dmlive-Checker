@@ -39,12 +39,12 @@ Open the **[latest release](https://github.com/zzed101/dmlive-Checker/releases/l
 2. Save your settings and let the first scan finish. **Check now** refreshes the wiki index. **Rescan folder** checks your local files.
 3. Choose **Missing** on **Recordings**. Select the sources you want and click **Download**. You can follow their progress on **Downloads**.
 
-The first check can take a while. On Windows it also starts saving wiki pages and images for offline use. The app only downloads recording ZIPs you queue.
+The first check can take a while. It also starts saving wiki pages and images for offline use. The app only downloads recording ZIPs you queue.
 
 ## Working with recordings
 
 - **Compare releases.** One source can have several editions. Filter by tour, recording type, format, codec, quality or size. Right-click a heading to choose columns.
-- **Unpack an existing collection.** **Recordings → Find and extract ZIPs…** checks the entire recording folder, including subfolders. Review the list and extract selected ZIPs or all eligible ones.
+- **Unpack an existing collection.** **Recordings → Find and extract ZIPs…** checks the entire recording folder, including subfolders. Extract selected ZIPs or all eligible ones. Minimize the progress window to keep browsing.
 - **Organize by show.** Assign tour folders and choose how to name concert folders. Preview moves before changing existing files.
 - **Read the source notes.** Right-click a recording to open its source or concert article. View photos, save images or export Markdown.
 

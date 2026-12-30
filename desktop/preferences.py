@@ -198,7 +198,7 @@ def settings(app):
     label(about,"Your DM Live collection",20,106,456,"bold")
     for i,line in enumerate(["Compare your recordings with the wiki, download missing",
                              "sources and organize them by tour and concert. The Reader",
-                             "saves articles and pictures as you open them."]):
+                             "saves articles and images after each wiki check."]):
         label(about,line,20,137+i*22,456,"muted")
     label(about,"Independent project. Page text and images by DM Live contributors.",20,217,456,"muted")
     button(about,"DM Live wiki",lambda:webbrowser.open(core.WIKI),20,254,224)
@@ -341,7 +341,7 @@ def storage_info(app, compact=False):
 
 def storage_page(app,page):
     label(page,"Offline reader",20,16,456,"bold")
-    label(page,"Articles and pictures are saved as you open them.",20,43,456,"muted")
+    label(page,"Wiki checks save articles and images for offline use.",20,43,456,"muted")
     rows = []
     for i, caption in enumerate(("Saved pages","Unique images","Database size","Unused images","Reusable space")):
         label(page, caption,20,84+30*i,267,"muted")
@@ -390,7 +390,7 @@ def report(app):
             cached.configure(text=str(exc))
         summary.configure(text=f"{len(app.records)} recordings    ·    {len(app.found)} on disk    ·    {len(app.queue.names)} queued")
         last.configure(text=app.opts.get("last","Waiting for a successful online check"))
-        details = [f"Recording folder    {app.root}", "", *[f"{n}    {msg}" for n,msg in app.queue.errors.items()]]
+        details = [app.offline.progress, *app.offline.issues, "", f"Recording folder    {app.root}", "", *[f"{n}    {msg}" for n,msg in app.queue.errors.items()]]
         put(body,"\n".join(details))
         w.after(2000, refresh)
     def copy():
@@ -519,7 +519,7 @@ def zip_review(app, root, result):
     from queue import SimpleQueue
     items, skipped = result
     delete = app.opts.get("extract") and app.opts.get("delete")
-    w = app.dialog("Find and extract ZIPs",width=980,height=560,resize=True)
+    app.bulk = w = app.dialog("Find and extract ZIPs",width=980,height=560,resize=True,modal=False)
     w.minsize(768,406)
     head = label(w,"",20,13,-40,"bold")
     notice = ("Originals will be deleted only after verification." if delete else "Originals will be kept.")
@@ -582,7 +582,7 @@ def zip_review(app, root, result):
         def begin():
             nonlocal working
             dialog.destroy()
-            working=True
+            working=app.extracting=True
             stop.clear()
             close.change(caption="Stop after ZIP")
             for b in (selected,all_btn):
@@ -604,18 +604,25 @@ def zip_review(app, root, result):
             def poll():
                 while not progress.empty():
                     head.configure(text=progress.get())
-                if working:
+                if not future.done():
                     w.after(150,poll)
+                else:
+                    done(future.result())
             def done(result):
                 nonlocal working
-                working=False
+                working=app.extracting=False
                 finished,errors=result
                 table.selection_set([])
                 items[:]=[it for it in items if it[0] not in finished]
                 skipped.extend(errors)
                 refresh(f"Extracted {len(finished)-len(errors)}    ·    ")
-                app.rescan()
-            app.run("Extracting ZIPs…",work,done)
+                def rescan():
+                    if app.busy:
+                        app.win.after(250, rescan)
+                    else:
+                        app.rescan()
+                rescan()
+            future = app.archive_pool.submit(work)
             poll()
         button(dialog,"Extract",begin,192,122,120,"primary")
         button(dialog,"Cancel",dialog.destroy,320,122,120).focus_set()

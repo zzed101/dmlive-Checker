@@ -223,6 +223,7 @@ pub(super) unsafe fn close_dialog(hwnd: HWND) {
     let activate = owner.is_some_and(|o| o.active());
     if let Some(o) = owner { o.enable(); }
     DestroyWindow(hwnd);
+    organize::release(hwnd);
     if let Some(o) = owner { o.restore(activate); }
 }
 
@@ -242,8 +243,10 @@ impl Drop for NativeDialog {
                 owner.restore(owner.active());
             }
             drop(Box::from_raw(self.data));
-            CURRENT.with(|c| c.set(self.previous));
-            set_modal(!self.previous.is_null());
+            if CURRENT.with(|c| c.get()) == self.hwnd {
+                CURRENT.with(|c| c.set(self.previous));
+                set_modal(!self.previous.is_null());
+            }
         }
     }
 }
@@ -393,6 +396,20 @@ unsafe fn run_modal(dlg: &NativeDialog, initial_focus: HWND, select_all: bool) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+}
+
+pub unsafe fn bulk_key(msg: &MSG) -> bool {
+    let hwnd = organize::window();
+    if hwnd.is_null() || msg.message != WM_KEYDOWN ||
+        (msg.hwnd != hwnd && IsChild(hwnd,msg.hwnd)==0) { return false; }
+    let data = GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut DialogData;
+    match msg.wParam as u16 {
+        VK_TAB => dialog_tab(data, GetFocus(), GetKeyState(VK_SHIFT as i32)<0),
+        VK_RETURN => dialog_enter(data,GetFocus()),
+        VK_ESCAPE => close_dialog(hwnd),
+        _ => return false,
+    }
+    true
 }
 
 unsafe fn dialog_tab(data: *mut DialogData, focus: HWND, shift: bool) {

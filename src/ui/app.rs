@@ -1121,6 +1121,12 @@ impl App {
     }
 
     pub fn open_settings(&mut self) {
+        if unsafe { dialogs::organize::busy() } {
+            dialogs::info_box(self.hwnd,"Finish extraction before changing collection settings.");
+            return;
+        }
+        let bulk = dialogs::organize::window();
+        if !bulk.is_null() { unsafe {dialogs::close_dialog(bulk);} }
         if self.editing || self.quitting || dialogs::modal_active() {
             return;
         }

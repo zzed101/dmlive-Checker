@@ -37,6 +37,12 @@ class Checker:
     def __init__(self, win, smoke):
         self.win, self.store = win, STORE
         self.pool = ThreadPoolExecutor(max_workers=1)
+        self.reading = False
+        self.reader_pool = ThreadPoolExecutor(max_workers=1)
+        self.archive_pool = ThreadPoolExecutor(max_workers=1)
+        self.bulk = None
+        self.extracting = False
+        self.offline = reader.Offline()
         self.busy = False
         win.title(f"{APP} {core.VERSION}")
         win.geometry("1160x660")
@@ -112,6 +118,14 @@ class Checker:
             win.after(80, self.settings if not STATE.exists() else self.check)
             win.after(12000, self.auto_update)
             self.schedule()
+            self.offline_status()
+
+    def offline_status(self):
+        progress = self.offline.progress
+        if progress and progress != getattr(self, "_last_progress", "") and not self.busy:
+            self._last_progress = progress
+            self.status.set("Offline Reader    ·    " + progress)
+        self.win.after(1500, self.offline_status)
 
     def theme(self, mode=None):
         self.skin.apply(mode or self.opts["theme"])
@@ -278,15 +292,18 @@ class Checker:
         temp.replace(STATE)
 
     def close(self):
-        if self.busy:
+        if self.busy or self.extracting:
             self.info("Wait for the current operation to finish.")
             return
         if self.queue.running:
             self.queue.confirm_exit()
             return
+        self.offline.stop.set()
         self.queue.shutdown()
         if self.records:
             self.save()
+        self.reader_pool.shutdown(wait=False, cancel_futures=True)
+        self.archive_pool.shutdown(wait=False, cancel_futures=True)
         self.pool.shutdown(wait=False, cancel_futures=True)
         self.win.destroy()
 
@@ -317,6 +334,10 @@ class Checker:
         self.win.after(100, poll)
 
     def find_zips(self):
+        if self.bulk and self.bulk.winfo_exists():
+            self.bulk.deiconify()
+            self.bulk.lift()
+            return
         root, busy = self.root, set(self.queue.names)
         if not root.is_dir():
             self.info("Check the recording folder in Settings. If it is on an external drive, connect the drive and try again.")
@@ -343,6 +364,8 @@ class Checker:
             self.opts["unread"] = sorted((set(self.opts["unread"]) | added) & set(records))
             self.opts["last"] = time.strftime("Last check  %Y-%m-%d  %H:%M")
             self.records, self.found, self.sizes = records, found, {}
+            if self.persist:
+                self.offline.start(self.store, records)
             self.save()
             self.render()
             if added and self.opts.get("notify_new", True):
@@ -387,11 +410,12 @@ class Checker:
     def preview(self, result, options=None):
         return preferences.review(self, result, options or self.opts)
 
-    def dialog(self, title, owner=None, width=496, height=558, resize=False):
+    def dialog(self, title, owner=None, width=496, height=558, resize=False, modal=True):
         owner = owner or self.win.grab_current() or self.win
         w = tk.Toplevel(owner, background=self.skin.surface)
         w.withdraw()
-        w.transient(owner)
+        if modal:
+            w.transient(owner)
         w.title(title+"  ·  "+APP)
         w.resizable(resize, resize)
         owner.update_idletasks()
@@ -407,7 +431,8 @@ class Checker:
         w.bind("<Destroy>", restore)
         w.bind("<Escape>", lambda _: w.destroy())
         w.deiconify()
-        w.grab_set()
+        if modal:
+            w.grab_set()
         return w
 
     def info(self, text):
@@ -415,14 +440,37 @@ class Checker:
         place(ttk.Label(w, text=text, wraplength=420), 20, 10, 420, 108)
         button(w, "Close", w.destroy, 320, 132, 120, "primary").focus_set()
 
+    def open_article(self, work, done):
+        # A slow index request must not block cached articles on startup.
+        if self.reading:
+            return
+        self.reading = True
+        future = self.reader_pool.submit(work)
+        def poll():
+            if not future.done():
+                self.win.after(70, poll)
+                return
+            self.reading = False
+            try:
+                result = future.result()
+            except Exception as exc:
+                self.info(str(exc))
+                return
+            done(result)
+        self.win.after(50, poll)
+
     def read(self, name, concert):
         self.read_by_row(self.records[name], concert)
 
     def read_by_row(self, row, concert, refresh=False):
-        self.run("Opening article…", lambda: reader.fetch(self.store, row, concert, refresh),
+        self.open_article(lambda: reader.fetch(self.store, row, concert, refresh),
                  lambda article: reader.show(self, article))
 
     def settings(self):
+        if self.extracting:
+            return self.info("Finish extraction before changing collection settings.")
+        if self.bulk and self.bulk.winfo_exists():
+            self.bulk.destroy()
         return preferences.settings(self)
 
     def add_link(self):

@@ -108,7 +108,7 @@ Choose the action that matches the files you have.
 1. Check **Settings → Recording folder**. To keep all archives, leave **Delete ZIP after extraction** off. That option is available when **Extract downloads** is on. You can run a manual scan with automatic extraction off.
 2. Choose **Find and extract ZIPs…** on **Recordings**. It scans the configured folder and its subfolders regardless of the current selection, search, filters or download history. It does not ask for a different folder.
 3. Review the current and proposed folders. Ctrl-click individual rows on Windows or Linux, Command-click on macOS, or Shift-click a range. **Extract selected** processes only the selection. **Extract all** includes every eligible row.
-4. Check the count and ZIP policy in the confirmation. Each ZIP extracts into a sibling folder named after the archive. **Stop after ZIP** finishes the current archive before stopping. Completed work stays in place.
+4. Check the count and ZIP policy in the confirmation. Each ZIP extracts into a sibling folder named after the archive. **Stop after ZIP** finishes the current archive before stopping. Completed work stays in place. You can minimize the extraction window and browse the library or Reader. Choose **Find and extract ZIPs…** again to return to the same window. Finish or stop the batch before exiting or changing collection settings.
 
 > [!WARNING]
 > The scan can include ZIPs that have no wiki entry, including unrelated backups inside the recording folder. Review the list before choosing **Extract all**. With deletion enabled, the app reads the extracted files back and checks sizes and CRC-32 values against the ZIP before removing it. Verification failure leaves the ZIP in place.
@@ -154,7 +154,7 @@ Click an image to enlarge it. Use the mouse wheel to zoom and drag with the left
 
 **Windows** starts saving source and concert pages and supported images after a successful index check. Leave the app running in the tray during the first sync. Later checks compare revisions and retry incomplete pages. Click the status line for progress and errors. **Pending** indicates a page or image still needs work. **Unavailable** can indicate a missing or invalid wiki page.
 
-**macOS and Linux** cache articles and supported images as you open them. Open the pages you need while online. Use **Refresh** to request a current copy. The cache excludes embedded audio, video and release ZIPs.
+**macOS and Linux** sync indexed source and concert articles after a successful wiki check. Leave the app running during the first sync. Click the status line to see the number of pages ready and the first 100 issues. Later checks compare revisions, fetch changed pages and retry missing images. The Reader uses the existing SQLite cache. It saves up to 60 supported wiki images per article, up to 5 MiB each. Use **Refresh** to request a current copy. The cache excludes embedded audio, video and release ZIPs.
 
 ## Storage and diagnostics
 

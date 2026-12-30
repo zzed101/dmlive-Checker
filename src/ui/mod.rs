@@ -389,9 +389,10 @@ pub fn run() -> i32 {
             if r <= 0 {
                 break;
             }
+            if dialogs::bulk_key(&msg) { continue; }
             let filter_open = msg.message == WM_KEYDOWN && (msg.hwnd == app().filter || app().advanced.combos.contains(&msg.hwnd))
                 && SendMessageW(msg.hwnd, CB_GETDROPPEDSTATE, 0, 0) != 0;
-            let handled = if dialogs::modal_active() || filter_open {
+            let handled = if dialogs::modal_active() || filter_open || GetAncestor(msg.hwnd,GA_ROOT) != hwnd {
                 0
             } else if !haccel.is_null() {
                 TranslateAcceleratorW(hwnd, haccel, &msg)

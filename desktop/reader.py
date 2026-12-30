@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+import threading
+from urllib.error import HTTPError
 import subprocess
 import sys
 import tempfile
@@ -73,7 +75,13 @@ class Article(HTMLParser):
             self.text.append(data)
 
 
-def fetch(store, row, concert, refresh=False):
+def fetch(store, row, concert, refresh=False, *, revision=None, stop=None):
+    # Background jobs only need completeness, never materialize an entire gallery.
+    def request(address):
+        if stop is not None and stop.wait(0.35):
+            raise InterruptedError()
+        return core.request(address)
+
     key = url(row, concert)
     store.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(store / "reader.sqlite")
@@ -81,13 +89,14 @@ def fetch(store, row, concert, refresh=False):
         db.execute("CREATE TABLE IF NOT EXISTS pages (url TEXT PRIMARY KEY, rev INTEGER, body TEXT, images TEXT)")
         db.execute("CREATE TABLE IF NOT EXISTS images (url TEXT PRIMARY KEY, data BLOB)")
         cached = db.execute("SELECT rev,body,images FROM pages WHERE url=?", (key,)).fetchone()
-        if not cached or refresh:
+        downloaded = not cached or refresh or (revision is not None and revision != cached[0])
+        if downloaded:
             params = {"action": "parse", "prop": "text|revid", "format": "json", "formatversion": 2, "redirects": 1}
             if not concert and str(row[2]).isdigit():
                 params["pageid"] = row[2]
             else:
                 params["page"] = title(row, concert)
-            with core.request(core.WIKI + "/w/api.php?" + urlencode(params)) as reply:
+            with request(core.WIKI + "/w/api.php?" + urlencode(params)) as reply:
                 data = json.loads(reply.read(8 << 20))
             if "parse" not in data:
                 raise ValueError("The wiki has no article for this release.")
@@ -97,19 +106,33 @@ def fetch(store, row, concert, refresh=False):
                 article.feed(page["text"])
                 article.flush()
                 cached = (page["revid"], "\n\n".join(article.lines), json.dumps(article.images))
-                db.execute("INSERT OR REPLACE INTO pages VALUES(?,?,?,?)", (key, *cached))
+                db.execute("INSERT INTO pages VALUES(?,?,?,?) ON CONFLICT(url) DO UPDATE SET "
+                           "rev=excluded.rev,body=excluded.body,images=excluded.images WHERE excluded.rev>=pages.rev",
+                           (key, *cached))
                 db.commit()
+        if stop is not None or downloaded:
+            complete = True
             for src in json.loads(cached[2]):
                 if db.execute("SELECT 1 FROM images WHERE url=?", (src,)).fetchone():
                     continue
                 try:
-                    with core.request(src) as reply:
+                    with request(src) as reply:
                         blob = reply.read((5 << 20) + 1)
-                    if len(blob) <= 5 << 20:
+                    if blob and len(blob) <= 5 << 20:
                         db.execute("INSERT OR IGNORE INTO images VALUES(?,?)", (src, blob))
                         db.commit()
-                except OSError:
-                    continue
+                    else:
+                        complete = False
+                except HTTPError as exc:
+                    if stop is not None and exc.code in (429, 503):
+                        raise
+                    complete = False
+                except (OSError, ValueError):
+                    if stop is not None and stop.is_set():
+                        raise InterruptedError()
+                    complete = False
+            if stop is not None:
+                return complete
         images = []
         for src in json.loads(cached[2]):
             result = db.execute("SELECT data FROM images WHERE url=?", (src,)).fetchone()
@@ -118,6 +141,69 @@ def fetch(store, row, concert, refresh=False):
         return row, concert, cached[1], images
     finally:
         db.close()
+
+
+class Offline:
+    """One paced sync. The UI reads immutable progress snapshots on its own thread."""
+    def __init__(self):
+        self.stop = threading.Event()
+        self.thread = None
+        self.progress = ""
+        self.issues = ()
+
+    def start(self, store, records):
+        if self.thread and self.thread.is_alive():
+            return
+        self.thread = threading.Thread(target=self.sync, args=(store, list(records.values())), daemon=True)
+        self.thread.start()
+
+    def sync(self, store, rows):
+        pages = {}
+        for row in rows:
+            if not str(row[2]).isdigit():
+                continue
+            pages.setdefault(title(row, False), (row, False))
+            pages.setdefault(title(row, True), (row, True))
+        total = len(pages)
+        ready = 0
+        issues = []
+        self.progress = f"Checking {total} pages"
+        self.issues = ()
+        try:
+            names = list(pages)
+            for i in range(0, total, 15):
+                if self.stop.wait(.35):
+                    return
+                batch = names[i:i+15]
+                params = dict(action="query", prop="info", titles="|".join(batch),
+                              format="json", formatversion=2)
+                with core.request(core.WIKI + "/w/api.php?" + urlencode(params)) as reply:
+                    query = json.loads(reply.read(2 << 20))["query"]
+                normalized = {x["from"]:x["to"] for x in query.get("normalized", [])}
+                revisions = {p["title"]:p.get("lastrevid") for p in query["pages"]}
+                for name in batch:
+                    if self.stop.is_set():
+                        return
+                    rev = revisions.get(normalized.get(name, name))
+                    row, concert = pages[name]
+                    try:
+                        if not rev:
+                            issues.append(f"{name} — Page unavailable")
+                        elif fetch(store, row, concert, revision=rev, stop=self.stop):
+                            ready += 1
+                        else:
+                            issues.append(f"{name} — Missing images")
+                    except HTTPError as exc:
+                        if exc.code in (429, 503):
+                            raise
+                        issues.append(f"{name} — {exc}")
+                    except (OSError, ValueError, KeyError) as exc:
+                        issues.append(f"{name} — {exc}")
+                    self.progress = f"{ready} of {total} pages ready    ·    {len(issues)} issues"
+                    self.issues = tuple(issues[:100])
+        except Exception as exc:
+            self.progress = f"Sync interrupted after {ready} of {total} pages"
+            self.issues = (str(exc), *issues[:99])
 
 
 def photo(blob):
@@ -335,7 +421,7 @@ def show(app, article):
             render(which)
 
     def load(which, force=False):
-        if app.busy:
+        if app.reading:
             return
         panels[active]["offset"] = text.yview()[0]
         if which in panels and not force:
@@ -355,7 +441,7 @@ def show(app, article):
                     app.info(str(result))
                 else:
                     accept(result)
-            app.run("Opening article…", work, ready)
+            app.open_article(work, ready)
 
     def markdown():
         return f"# {title(row, active)}\n\n{panels[active]['body']}\n\n{url(row, active)}\n"

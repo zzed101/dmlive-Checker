@@ -517,7 +517,36 @@ pub unsafe fn command(ptr:*mut DialogData,id:u32) {
 }
 
 pub unsafe fn show(owner:HWND,o:Options) { review(owner,o,false); }
+thread_local! {
+    static BULK: std::cell::RefCell<Option<NativeDialog>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn window() -> HWND {
+    BULK.with(|b| b.borrow().as_ref().map_or(std::ptr::null_mut(), |d| d.hwnd))
+}
+
+pub unsafe fn release(hwnd: HWND) {
+    if window() == hwnd {
+        let dialog = BULK.with(|b| b.take());
+        drop(dialog);
+    }
+}
+
+pub unsafe fn busy() -> bool {
+    let hwnd = window();
+    if hwnd.is_null() { return false; }
+    if IsWindowEnabled(hwnd)==0 { return true; }
+    let p = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut DialogData;
+    !p.is_null() && matches!(&(*p).kind, DialogKind::Review(r) if r.moving)
+}
+
 pub unsafe fn extract(owner: HWND, o: Options) {
+    let hwnd = window();
+    if !hwnd.is_null() {
+        if IsIconic(hwnd) != 0 { ShowWindow(hwnd, SW_RESTORE); }
+        SetForegroundWindow(hwnd);
+        return;
+    }
     if !Path::new(&o.folder).is_dir() {
         error_box(owner, "Check the recording folder in Settings. If it is on an external drive, connect the drive and try again.");
         return;
@@ -579,7 +608,15 @@ unsafe fn review(owner:HWND,o:Options,extract:bool) {
     apply_title_theme(hwnd);
     SetTimer(hwnd,TIMER,120,None);
     std::thread::spawn(move ||{let _=tx.send(if extract {zip_plan(&o.folder,busy)} else {plan(o,packages,busy)});});
-    run_modal(&dlg,list,false);
+    if extract {
+        SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, 0);
+        SetWindowLongW(hwnd, GWL_STYLE, GetWindowLongW(hwnd,GWL_STYLE) | WS_MINIMIZEBOX as i32);
+        BULK.with(|b| b.replace(Some(dlg)));
+        ShowWindow(hwnd, SW_SHOW);
+        SetFocus(list);
+    } else {
+        run_modal(&dlg,list,false);
+    }
 }
 
 #[cfg(test)]

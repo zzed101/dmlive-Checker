@@ -42,7 +42,7 @@ def button(window, title):
 
 def wait():
     timeout = time.monotonic() + 10
-    while app.busy:
+    while app.busy or app.reading:
         win.update()
         assert time.monotonic() < timeout
 
@@ -222,13 +222,22 @@ with checker.core.staging(tempfile.gettempdir()) as tmp:
     button(win, "Find and extract ZIPs…").invoke()
     wait()
     assert app.root == root
-    review = win.grab_current()
+    review = app.bulk
+    assert not win.grab_current() and not review.transient()
     table = next(c for c in review.winfo_children() if isinstance(c, checker.Grid))
     win.update()
     table.selection_set(next(k for k in table.keys if table.rows[k]["Recording"]=="fixture.zip"))
     button(review,"Extract selected…").invoke()
     win.update()
     button(win.grab_current(),"Extract").invoke()
+    assert app.extracting and not app.busy and not win.grab_current()
+    app.show(1)
+    assert app.current == 1
+    app.show(0)
+    timeout = time.monotonic() + 10
+    while app.extracting:
+        win.update()
+        assert time.monotonic() < timeout
     wait()
     assert not (fake/"fixture.zip").exists() and (fake/"fixture/file.txt").read_bytes()==b"fixture"
     review.destroy()
