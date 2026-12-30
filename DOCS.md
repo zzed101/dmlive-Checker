@@ -113,6 +113,12 @@ Choose the action that matches the files you have.
 > [!WARNING]
 > The scan can include ZIPs that have no wiki entry, including unrelated backups inside the recording folder. Review the list before choosing **Extract all**. With deletion enabled, the app reads the extracted files back and checks sizes and CRC-32 values against the ZIP before removing it. Verification failure leaves the ZIP in place.
 
+### Reading the percentages
+
+- **File** tracks bytes written for the current file. During verification it tracks bytes read back.
+- **ZIP** counts uncompressed bytes across all files in that archive. With deletion enabled, extraction covers the first half and verification the second.
+- **Selection** gives every selected ZIP equal weight. Halfway through the second of four ZIPs, the batch is 37% complete after rounding down. This is progress through the work list, not a time estimate. Check the final issue count for failed items.
+
 If the output folder already exists, the scan skips it, even if it is empty or incomplete. Inspect that folder before moving it aside. The app skips work folders and links and protects queued downloads. If an archive changed after review, scan again. A corrupt ZIP, an unsafe path or an unsupported archive can still fail during extraction.
 
 ## Organization

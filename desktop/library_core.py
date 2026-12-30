@@ -224,7 +224,7 @@ def relocate(root, records, opts, moves):
     return errors
 
 
-def verify(folder, manifest):
+def verify(folder, manifest, tick=None):
     if not manifest:
         raise ValueError("Empty archive")
     for relative, size, crc in manifest:
@@ -236,6 +236,8 @@ def verify(folder, manifest):
             while chunk := f.read(1024 * 1024):
                 checksum = zlib.crc32(chunk, checksum)
                 count += len(chunk)
+                if tick:
+                    tick("Verifying", path.name, count, size, len(chunk))
         if (count, checksum) != (size, crc):
             raise ValueError(f"Verification failed for {path.name}. ZIP retained.")
 
@@ -279,16 +281,16 @@ def find_zips(root, busy):
     return sorted(items), skipped
 
 
-def extract_checked(root, path, original, delete):
+def extract_checked(root, path, original, delete, progress=None):
     if path.resolve() != path or not path.is_relative_to(root):
         raise ValueError("The ZIP path changed after review.")
     now = path.lstat()
     if not os.path.samestat(original, now) or (original.st_size,original.st_mtime_ns) != (now.st_size,now.st_mtime_ns):
         raise ValueError("The ZIP changed after review.")
-    extract(path, delete)
+    extract(path, delete, progress)
 
 
-def extract(path, delete):
+def extract(path, delete, progress=None):
     folder = path.with_suffix("")
     original = path.lstat()
     if not stat.S_ISREG(original.st_mode):
@@ -298,6 +300,16 @@ def extract(path, delete):
         if len(items) > 100000 or sum(i.file_size for i in items) > max(512 << 20, original.st_size * 100):
             raise ValueError("Unexpected archive expansion")
         strip = all(i.filename.startswith(folder.name + "/") for i in items)
+        total = sum(i.file_size for i in items) * (2 if delete else 1)
+        processed = 0
+
+        def tick(stage, name, count, size, delta):
+            nonlocal processed
+            processed += delta
+            if progress:
+                progress(stage, name, count * 100 // size if size else 100,
+                         processed * 100 // total if total else 100)
+
         manifest = []
         for i in items:
             p = PurePosixPath(i.filename)
@@ -313,7 +325,11 @@ def extract(path, delete):
                 continue
             out.parent.mkdir(parents=True, exist_ok=True)
             with z.open(i) as src, out.open("xb") as dst:
-                shutil.copyfileobj(src, dst, 1024 * 1024)
+                written = 0
+                while chunk := src.read(1024 * 1024):
+                    dst.write(chunk)
+                    written += len(chunk)
+                    tick("Extracting", out.name, written, i.file_size, len(chunk))
             if out.stat().st_size != i.file_size:
                 raise ValueError("Incomplete extraction")
             manifest.append((relative, i.file_size, i.CRC))
@@ -321,7 +337,7 @@ def extract(path, delete):
             raise ValueError("Empty archive")
         move(Path(temp), folder)
     if delete:
-        verify(folder, manifest)
+        verify(folder, manifest, tick)
         now = path.lstat()
         if not os.path.samestat(original, now) or now.st_mtime_ns != original.st_mtime_ns or now.st_size != original.st_size:
             raise ValueError("ZIP changed. Kept the archive.")

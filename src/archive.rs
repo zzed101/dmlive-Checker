@@ -330,6 +330,7 @@ fn unpack<R: Read>(
     entry: &ZipEntry,
     display_name: &str,
     cancel: &Cancel,
+    tick: &mut dyn FnMut(u64),
 ) -> Result<(), TransferError> {
     let mut buf = vec![0u8; 128 * 1024];
     let mut hasher = crc32fast::Hasher::new();
@@ -351,6 +352,7 @@ fn unpack<R: Read>(
         dst.write_all(&buf[..n])
             .map_err(|e| TransferError::Failed(format!("Could not write extracted data: {e}")))?;
         written += n as u64;
+        tick(written);
     }
     if written != entry.uncomp_size || hasher.finalize() != entry.crc {
         return Err(TransferError::Failed(format!("CRC or length mismatch: {display_name}")));
@@ -360,9 +362,15 @@ fn unpack<R: Read>(
 
 // Keep the same archive handle from the first read through disposition.
 // Denying writes and renames prevents a swapped-in ZIP from being deleted.
+type Meter<'a> = dyn FnMut(&str, u32, u32) + 'a;
+
+fn percent(done: u128, total: u128) -> u32 {
+    if total == 0 { 100 } else { (done.min(total) * 100 / total) as u32 }
+}
+
 fn verify_and_remove(
     archive: &ZipArchive, destination: &Path, paths: &[Vec<String>], strip: bool,
-    cancel: &Cancel, progress: &mut dyn FnMut(&str),
+    cancel: &Cancel, progress: &mut Meter<'_>,
 ) -> Result<(), TransferError> {
     use std::os::windows::{fs::MetadataExt, io::AsRawHandle};
     use windows_sys::Win32::Storage::FileSystem::{
@@ -370,7 +378,9 @@ fn verify_and_remove(
     };
     let failure = |e| TransferError::Failed(format!("ZIP retained. Verification failed: {e}"));
     let mut buffer = vec![0; 128 * 1024];
-    progress("Verifying extracted files");
+    let expanded: u128 = archive.entries.iter().map(|e| e.uncomp_size as u128).sum();
+    let mut processed = expanded;
+    progress("Verifying extracted files", 0, 50);
     let plain = |path: &Path| -> Result<fs::Metadata, TransferError> {
         let meta = fs::symlink_metadata(path).map_err(failure)?;
         if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
@@ -391,6 +401,8 @@ fn verify_and_remove(
             }
             continue;
         }
+        let label = format!("Verifying {}", entry_file_name(&entry.name));
+        let mut last = None;
         let mut f = OpenOptions::new().read(true).share_mode(1).open(&path).map_err(failure)?;
         let mut crc = crc32fast::Hasher::new();
         let mut len = 0u64;
@@ -400,6 +412,12 @@ fn verify_and_remove(
             if n == 0 { break; }
             len += n as u64;
             crc.update(&buffer[..n]);
+            processed += n as u128;
+            let file = percent(len as u128, entry.uncomp_size as u128);
+            if last != Some(file) {
+                progress(&label, file, percent(processed, expanded * 2));
+                last = Some(file);
+            }
         }
         if len != entry.uncomp_size || crc.finalize() != entry.crc {
             return Err(TransferError::Failed(format!("ZIP retained. Verification failed for {}.", entry.name)));
@@ -421,7 +439,7 @@ fn extract_inner(
     tmp: &Path,
     reviewed: Option<(u64,u64,u64)>,
     cancel: &Cancel,
-    progress: &mut dyn FnMut(&str),
+    progress: &mut Meter<'_>,
 ) -> Result<(), TransferError> {
     let mut z = if delete_zip {
         // GENERIC_READ | DELETE, FILE_SHARE_READ. Still extract if deletion is denied.
@@ -465,6 +483,8 @@ fn extract_inner(
     }
     let tmp_abs = util::normalize_full_path(&tmp.to_string_lossy()).to_lowercase();
     let prefix = format!("{tmp_abs}\\");
+    let mut processed = 0u128;
+    let total = if delete_zip { expanded * 2 } else { expanded };
     let mut files = 0usize;
     for (i, e) in entries.iter().enumerate() {
         if cancel.is_cancelled() {
@@ -500,7 +520,16 @@ fn extract_inner(
             fs::create_dir_all(parent)
                 .map_err(|err| TransferError::Failed(format!("Could not create folder: {err}")))?;
         }
-        progress(&format!("{} of {}  ·  {}", i + 1, entries.len(), base_name));
+        let label = format!("{} of {}  ·  {}", i + 1, entries.len(), base_name);
+        let mut last = None;
+        let mut tick = |written: u64| {
+            let file = percent(written as u128, e.uncomp_size as u128);
+            if last != Some(file) {
+                progress(&label, file, percent(processed + written as u128, total));
+                last = Some(file);
+            }
+        };
+        tick(0);
         if e.flags & 1 != 0 {
             return Err(TransferError::Failed("Encrypted ZIP entries are not supported.".into()));
         }
@@ -520,15 +549,16 @@ fn extract_inner(
             z.file.seek(SeekFrom::Start(data_start)).map_err(|err| TransferError::Failed(err.to_string()))?;
             let limited = (&mut z.file).take(e.comp_size);
             if e.method == 0 {
-                unpack(limited, &mut dst, e, base_name, cancel)?;
+                unpack(limited, &mut dst, e, base_name, cancel, &mut tick)?;
             } else {
                 let mut decoder = DeflateDecoder::new(limited);
-                unpack(&mut decoder, &mut dst, e, base_name, cancel)?;
+                unpack(&mut decoder, &mut dst, e, base_name, cancel, &mut tick)?;
             }
         }
         if let Some(t) = dos_to_systemtime(e.dos_date, e.dos_time) {
             let _ = dst.set_times(fs::FileTimes::new().set_modified(t));
         }
+        processed += e.uncomp_size as u128;
         files += 1;
     }
     if files == 0 {
@@ -559,12 +589,14 @@ pub fn extract_download(
     archive: &Path, destination: &Path, work: &Path, cancel: &Cancel,
     progress: &mut dyn FnMut(&str), delete_zip: bool,
 ) -> Result<(), TransferError> {
-    extract_reviewed(archive, destination, work, cancel, progress, delete_zip, None)
+    extract_reviewed(archive, destination, work, cancel, &mut |label, file, _| {
+        if file == 0 { progress(label); }
+    }, delete_zip, None)
 }
 
 pub fn extract_reviewed(
     archive: &Path, destination: &Path, work: &Path, cancel: &Cancel,
-    progress: &mut dyn FnMut(&str), delete_zip: bool, reviewed: Option<(u64,u64,u64)>,
+    progress: &mut Meter<'_>, delete_zip: bool, reviewed: Option<(u64,u64,u64)>,
 ) -> Result<(), TransferError> {
     if destination.try_exists().map_err(|e| TransferError::Failed(e.to_string()))? {
         return Err(TransferError::Failed(
@@ -760,6 +792,22 @@ mod tests {
         let r = extract(&path, &dest, &work, &Cancel::new(), &mut |_| {});
         assert!(matches!(r, Err(TransferError::Failed(ref m)) if m.contains("Unsafe or unsupported ZIP entry")));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn progress_counts_bytes_and_verification() {
+        let root = temp_root("meter");
+        let archive = root.join("source.zip");
+        let large = vec![1u8; 256 * 1024];
+        fs::write(&archive, stored_zip(&[("a.bin", &large, None), ("b.bin", &large, None)])).unwrap();
+        let mut events = Vec::new();
+        extract_reviewed(&archive, &root.join("dest"), &root.join("work"), &Cancel::new(),
+            &mut |_, file, zip| events.push((file, zip)), true, None).unwrap();
+        assert!(events.contains(&(50, 12)));
+        assert!(events.contains(&(100, 50)));
+        assert!(events.windows(2).all(|pair| pair[0].1 <= pair[1].1));
+        assert_eq!(events.last(), Some(&(100, 100)));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

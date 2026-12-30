@@ -298,7 +298,7 @@ fn zip_plan(root:&str,busy:HashSet<String>) -> Plan {
     result
 }
 
-fn unpack_one(root:&str,item:&Item,delete:bool,progress:&mut dyn FnMut(&str))->Result<(),String> {
+fn unpack_one(root:&str,item:&Item,delete:bool,progress:&mut dyn FnMut(&str,u32,u32))->Result<(),String> {
     validate_source(root,item)?;
     let work=item.source.parent().unwrap().join(format!(".dmlive-{}.work",util::guid_hex()));
     fs::create_dir(&work).map_err(|e|e.to_string())?;
@@ -344,6 +344,7 @@ pub unsafe fn tick(hwnd:HWND) {
     ctl::list_clear(list);
     let finished=r.moving;
     let issues=plan.notes.len();
+    let stopped = !plan.deferred.is_empty();
     r.items.append(&mut plan.deferred);
     if r.extract {ctl::button_label((*ptr).cancel_button,"Close");}
     let pending=if finished {&r.items} else {&plan.items};
@@ -410,7 +411,8 @@ pub unsafe fn tick(hwnd:HWND) {
         if !r.extract {app().save();}
         app().scan(false);
         let action=if r.extract {"Extracted"} else {"Moved"};
-        format!("{action} {count} {noun}   ·   {remaining} remaining   ·   {issues} {issue}")
+        let done=if r.extract && !stopped {"Selection 100%    ·    "} else {""};
+        format!("{done}{action} {count} {noun}   ·   {remaining} remaining   ·   {issues} {issue}")
     } else {
         r.items=plan.items;
         let action=if r.extract {"extract"} else {"move"};
@@ -503,8 +505,11 @@ pub unsafe fn command(ptr:*mut DialogData,id:u32) {
         for (index,i) in items.into_iter().enumerate() {
             if stop.is_cancelled() {result.deferred.push(i);continue;}
             let outcome=if extract {
-                unpack_one(&root,&i,delete,&mut |msg| {
-                    if let Ok(mut p)=progress.lock(){*p=format!("ZIP {} of {count}    ·    {}    ·    {msg}",index+1,i.name);}
+                unpack_one(&root,&i,delete,&mut |msg,file,zip| {
+                    let selection = ((index as u64 * 100 + zip as u64) / count as u64).min(99);
+                    if let Ok(mut p)=progress.lock() {
+                        *p=format!("Selection {selection}%    ·    ZIP {} of {count}  {zip}%    ·    File {file}%    ·    {msg}    ·    {}", index+1,i.name);
+                    }
                 })
             } else {move_one(&root,&i)};
             match outcome {

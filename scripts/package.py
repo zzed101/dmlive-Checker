@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 EXE = "dmliveChecker.exe"
 SOURCE_FILES = (
     "Cargo.toml", "Cargo.lock", "build.rs", "README.md", "Readme.txt",
-    "BUILD.md", "DOCS.md", "desktop/sample.tsv", "assets/recordings.png", "assets/filters.png", ".gitignore", "scripts/package.py", "src/ui/tours.tsv",
+    "BUILD.md", "DOCS.md", "desktop/sample.tsv", "assets/dlc-main.png", "assets/dlc-downloads.png", "assets/dlc-reader.png", "assets/dlc-zips.png", ".github/ISSUE_TEMPLATE/problem.md", ".gitignore", "scripts/package.py", "src/ui/tours.tsv",
     "scripts/logo.swift", "scripts/window.m", "desktop/ui_check.py", ".github/workflows/desktop-ui.yml", "scripts/msi.py", "scripts/desktop.py", "desktop/checker.py", "desktop/library_core.py", "desktop/features.py", "desktop/reader.py", "desktop/widgets.py", "desktop/transfers.py", "desktop/preferences.py",
     "desktop/test_library.py", ".github/workflows/installers.yml", "release/VERSION", "release/NOTES.md",
     "assets/dm-live-logo-check.svg", "assets/app.ico", "assets/app.manifest", "assets/app.rc", "assets/mark.png",

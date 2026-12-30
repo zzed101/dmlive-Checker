@@ -57,6 +57,16 @@ class Collection(unittest.TestCase):
                 self.assertEqual(article[2],notes)
                 self.assertEqual(article[3][0][1],b"image")
 
+    def test_batch_percentages(self):
+        with ZipFile(self.path, "w") as archive:
+            archive.writestr("a", bytes(2 << 20))
+            archive.writestr("b", bytes(1 << 20))
+        events = []
+        core.extract(self.path, True, lambda *args: events.append(args))
+        self.assertEqual([(file, archive) for _,_,file,archive in events],
+                         [(50,16),(100,33),(100,50),(50,66),(100,83),(100,100)])
+        self.assertFalse(self.path.exists())
+
     def test_extract_and_verify(self):
         core.extract(self.path, True)
         self.assertFalse(self.path.exists())

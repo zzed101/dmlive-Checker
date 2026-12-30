@@ -516,7 +516,7 @@ def review(app, result, options):
 
 def zip_review(app, root, result):
     from threading import Event
-    from queue import SimpleQueue
+    from collections import deque
     items, skipped = result
     delete = app.opts.get("extract") and app.opts.get("delete")
     app.bulk = w = app.dialog("Find and extract ZIPs",width=980,height=560,resize=True,modal=False)
@@ -587,23 +587,27 @@ def zip_review(app, root, result):
             close.change(caption="Stop after ZIP")
             for b in (selected,all_btn):
                 b.change(enabled=False)
-            progress=SimpleQueue()
+            progress=deque(maxlen=1)
             def work():
                 errors=[]
                 finished=set()
                 for path,stamp in batch:
                     if stop.is_set():
                         break
-                    progress.put(f"ZIP {len(finished)+1} of {len(batch)}    ·    {path.name}")
+                    def update(stage, name, file, archive):
+                        selection = min(99, (len(finished)*100 + archive)//len(batch))
+                        progress.append(f"Selection {selection}%    ·    ZIP {len(finished)+1} of {len(batch)}  {archive}%"
+                                        f"    ·    File {file}%    ·    {stage} {name}    ·    {path.name}")
+                    update("Opening", path.name, 0, 0)
                     try:
-                        core.extract_checked(root,path,stamp,delete)
+                        core.extract_checked(root,path,stamp,delete,update)
                     except Exception as exc:
                         errors.append(f"{path.relative_to(root)} — {exc}")
                     finished.add(path)
                 return finished,errors
             def poll():
-                while not progress.empty():
-                    head.configure(text=progress.get())
+                if progress:
+                    head.configure(text=progress.pop())
                 if not future.done():
                     w.after(150,poll)
                 else:
@@ -615,7 +619,8 @@ def zip_review(app, root, result):
                 table.selection_set([])
                 items[:]=[it for it in items if it[0] not in finished]
                 skipped.extend(errors)
-                refresh(f"Extracted {len(finished)-len(errors)}    ·    ")
+                prefix = "Selection 100%    ·    " if len(finished) == len(batch) else "Stopped    ·    "
+                refresh(prefix + f"Extracted {len(finished)-len(errors)}    ·    ")
                 def rescan():
                     if app.busy:
                         app.win.after(250, rescan)

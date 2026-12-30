@@ -4,19 +4,27 @@
 
 <h1>dmlive Checker</h1>
 
-**Track your Depeche Mode recordings against the [DM Live wiki](https://dmlive.wiki/), down to each source and ZIP.**
+**Compare your Depeche Mode recordings with the [DM Live wiki](https://dmlive.wiki/), and find the sources missing from your collection.**
 
 [![Latest release](https://img.shields.io/github/v/release/zzed101/dmlive-Checker?label=Release&color=7953a9&style=for-the-badge)](https://github.com/zzed101/dmlive-Checker/releases/latest)
 [![Installer builds](https://img.shields.io/github/actions/workflow/status/zzed101/dmlive-Checker/installers.yml?branch=main&label=Installers&style=for-the-badge)](https://github.com/zzed101/dmlive-Checker/actions/workflows/installers.yml)
 [![Downloads](https://img.shields.io/github/downloads/zzed101/dmlive-Checker/total?color=7953a9&style=for-the-badge)](https://github.com/zzed101/dmlive-Checker/releases)
 
-**[Download](https://github.com/zzed101/dmlive-Checker/releases/latest) · [Install](#installation) · [Documentation](DOCS.md) · [Release notes](https://github.com/zzed101/dmlive-Checker/releases) · [Build from source](#build-from-source) · [Report a problem](https://github.com/zzed101/dmlive-Checker/issues)**
+**[Download](https://github.com/zzed101/dmlive-Checker/releases/latest) · [Install](#installation) · [Documentation](DOCS.md) · [Release notes](https://github.com/zzed101/dmlive-Checker/releases) · [Build from source](#build-from-source) · [Community testing](#community-testing) · [Report a problem](https://github.com/zzed101/dmlive-Checker/issues)**
 
 </div>
 
-![Recordings in dark mode with several sources and editions of the April 2024 Cologne shows](assets/recordings.png)
+[![Recordings showing audience and matrix sources, formats and sizes across the Memento Mori Tour](assets/dlc-main.png)](assets/dlc-main.png)
 
-*The screenshots use [22 indexed ZIPs](desktop/sample.tsv) from Cologne, Budapest and Paris. The local files, queue and new-release flags are staged to show the different statuses.*
+*Windows 2.16.0, showing a collector’s library. Open any screenshot at full size to read the columns.*
+
+## Community testing
+
+Have a show that the checker gets wrong? The most useful examples are two editions of the same source, renamed folders and recordings with unusual lineage.
+
+1. Try a **copy** of a few known ZIPs and extracted folders. Leave **Delete ZIP after extraction** off.
+2. Compare the rows against the source pages. Try a rescan, then extract one ZIP and check the result.
+3. [Report a problem](https://github.com/zzed101/dmlive-Checker/issues/new/choose) with your app version, operating system, wiki page, expected result and what happened. Remove private paths from screenshots. Please don’t upload recordings.
 
 ## Installation
 
@@ -48,7 +56,13 @@ The first check can take a while. It also starts saving wiki pages and images fo
 - **Organize by show.** Assign tour folders and choose how to name concert folders. Preview moves before changing existing files.
 - **Read the source notes.** Right-click a recording to open its source or concert article. View photos, save images or export Markdown.
 
-![Light mode with the Quality filter set to 24 bit / 96 kHz](assets/filters.png)
+### Screenshots
+
+| [Downloads](assets/dlc-downloads.png) | [Offline Reader](assets/dlc-reader.png) | [Bulk extraction](assets/dlc-zips.png) |
+| --- | --- | --- |
+| [![Completed ZIP downloads and transfer sizes](assets/dlc-downloads.png)](assets/dlc-downloads.png) | [![Los Angeles, 4 August 1990, Source 1 with artwork and lineage](assets/dlc-reader.png)](assets/dlc-reader.png) | [![Selected archives and their output folders](assets/dlc-zips.png)](assets/dlc-zips.png) |
+
+Since these screenshots were taken, the extraction window has gained separate percentages for the current file, ZIP and selection. The Reader article and artwork come from [DM Live’s Los Angeles source page](https://dmlive.wiki/wiki/1990-08-04_Dodgers_Stadium,_Los_Angeles,_CA,_USA/Source_1).
 
 **[Read the user guide](DOCS.md)** · [Matching rules](DOCS.md#matching) · [Download recovery](DOCS.md#downloads) · [ZIP extraction](DOCS.md#extraction) · [Folder patterns](DOCS.md#organization) · [Offline Reader](DOCS.md#reader)
 
