@@ -18,14 +18,6 @@
 
 *Windows 2.16.0, showing a collector’s library. Open any screenshot at full size to read the columns.*
 
-## Community testing
-
-Have a show that the checker gets wrong? The most useful examples are two editions of the same source, renamed folders and recordings with unusual lineage.
-
-1. Try a **copy** of a few known ZIPs and extracted folders. Leave **Delete ZIP after extraction** off.
-2. Compare the rows against the source pages. Try a rescan, then extract one ZIP and check the result.
-3. [Report a problem](https://github.com/zzed101/dmlive-Checker/issues/new/choose) with your app version, operating system, wiki page, expected result and what happened. Remove private paths from screenshots. Please don’t upload recordings.
-
 ## Installation
 
 Open the **[latest release](https://github.com/zzed101/dmlive-Checker/releases/latest)** and expand **Assets**. Download one installer. The source archives are for developers.
